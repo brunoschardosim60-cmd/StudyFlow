@@ -166,30 +166,60 @@ export default function NotebookEditor() {
   }, []);
 
   const loadData = async () => {
-    const [nbRes, pagesRes] = await Promise.all([
-      supabase.from("notebooks").select("*").eq("id", id!).single(),
-      supabase.from("notebook_pages").select("*").eq("notebook_id", id!).order("page_number"),
-    ]);
+    try {
+      const [nbRes, pagesRes] = await Promise.all([
+        supabase.from("notebooks").select("*").eq("id", id!).single(),
+        supabase.from("notebook_pages").select("*").eq("notebook_id", id!).order("page_number"),
+      ]);
 
-    if (nbRes.error || !nbRes.data) {
-      toast.error("Caderno não encontrado");
+      if (nbRes.error || !nbRes.data) {
+        toast.error("Caderno não encontrado");
+        navigate("/notebooks");
+        return;
+      }
+
+      setNotebook(nbRes.data);
+
+      if (!pagesRes.data || pagesRes.data.length === 0) {
+        const { data, error } = await supabase
+          .from("notebook_pages")
+          .insert({ notebook_id: id!, user_id: user!.id, page_number: 1, content: "", drawing_data: emptyDrawing as any })
+          .select()
+          .single();
+        if (error || !data) {
+          toast.error("Erro ao criar primeira página");
+          navigate("/notebooks");
+          return;
+        }
+        setPages([data]);
+      } else {
+        setPages(pagesRes.data);
+      }
+    } catch (error) {
+      console.error("Erro ao carregar caderno:", error);
+      toast.error("Erro ao carregar caderno. Tente novamente.");
       navigate("/notebooks");
-      return;
+    } finally {
+      setLoading(false);
     }
+  };
 
-    setNotebook(nbRes.data);
+  // More aggressive math detection for immediate response to = or /
+  const hasCompletedMathExpression = (strokes: Stroke[]) => {
+    if (strokes.length < 2) return false;
+    
+    const penStrokes = strokes.filter((stroke) => stroke.tool === "pen");
+    if (penStrokes.length < 2) return false;
 
-    if (!pagesRes.data || pagesRes.data.length === 0) {
-      const { data } = await supabase
-        .from("notebook_pages")
-        .insert({ notebook_id: id!, user_id: user!.id, page_number: 1, content: "", drawing_data: emptyDrawing as any })
-        .select()
-        .single();
-      if (data) setPages([data]);
-    } else {
-      setPages(pagesRes.data);
-    }
-    setLoading(false);
+    const bounds = getStrokesBounds(penStrokes);
+    if (!bounds) return false;
+
+    const horizontalCount = penStrokes.filter((s) => {
+      const b = getStrokeBounds(s);
+      return b && b.width / b.height > 3;
+    }).length;
+
+    return horizontalCount >= 2 || penStrokes.length >= 4;
   };
 
   const page = pages[currentPage];
@@ -216,14 +246,26 @@ export default function NotebookEditor() {
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     saveTimerRef.current = setTimeout(async () => {
       if (!page) return;
-      await supabase
-        .from("notebook_pages")
-        .update({ ...updates, updated_at: new Date().toISOString() })
-        .eq("id", page.id);
-      await supabase
-        .from("notebooks")
-        .update({ updated_at: new Date().toISOString() })
-        .eq("id", id!);
+      try {
+        const updatePromise = Promise.all([
+          supabase
+            .from("notebook_pages")
+            .update({ ...updates, updated_at: new Date().toISOString() })
+            .eq("id", page.id),
+          supabase
+            .from("notebooks")
+            .update({ updated_at: new Date().toISOString() })
+            .eq("id", id!),
+        ]);
+
+        const timeoutPromise = new Promise((_, reject) =>
+          setTimeout(() => reject(new Error("Timeout")), 5000)
+        );
+
+        await Promise.race([updatePromise, timeoutPromise]);
+      } catch (error) {
+        console.error("AutoSave error:", error);
+      }
     }, 1000);
   }, [page, id]);
 
@@ -321,9 +363,11 @@ export default function NotebookEditor() {
     const avgDistance = calculateAverageStrokeDistance(penStrokes);
     if (avgDistance > canvasWidth * 0.6) return false;
 
-    if (!hasLikelyMathTrigger(penStrokes, canvasWidth)) return false;
+    // More aggressive trigger: either math pattern OR completed expression
+    const hasMathPattern = hasLikelyMathTrigger(penStrokes, canvasWidth);
+    const hasCompleted = hasCompletedMathExpression(penStrokes);
 
-    return true;
+    return hasMathPattern || hasCompleted;
   };
 
   const setResolvedStatus = () => {

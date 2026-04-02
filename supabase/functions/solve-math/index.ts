@@ -15,8 +15,13 @@ serve(async (req) => {
 
     if (!imageBase64) throw new Error("No image provided");
 
+    // Add timeout (12 seconds max)
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 12000);
+
     const response = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
       method: "POST",
+      signal: controller.signal,
       headers: {
         Authorization: `Bearer ${LOVABLE_API_KEY}`,
         "Content-Type": "application/json",
@@ -144,11 +149,21 @@ REGRAS:
 
     const result = JSON.parse(toolCall.function.arguments);
     console.log("Solutions found:", JSON.stringify(result));
+    clearTimeout(timeoutId);
     return new Response(JSON.stringify(result), {
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   } catch (e) {
+    clearTimeout(timeoutId);
     console.error("Math solve error:", e);
+    
+    // Handle timeout specifically
+    if (e instanceof DOMException && e.name === 'AbortError') {
+      return new Response(JSON.stringify({ error: "IA demorou demais. Tente novamente." }), {
+        status: 504, headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+    
     return new Response(JSON.stringify({ error: e instanceof Error ? e.message : "Unknown error" }), {
       status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" },
     });

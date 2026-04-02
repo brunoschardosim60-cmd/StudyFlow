@@ -5,7 +5,6 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 import { StickyNote, Layers, Plus, Trash2, RotateCcw, Sparkles, Loader2 } from "lucide-react";
-import { motion, AnimatePresence } from "framer-motion";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 
@@ -131,45 +130,39 @@ export function TopicNotesDialog({ topic, open, onClose, onUpdateNotes, onUpdate
 
             {/* Flashcard grid */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <AnimatePresence>
-                {topic.flashcards.map((card) => {
-                  const flipped = flippedCards.has(card.id);
-                  return (
-                    <motion.div
-                      key={card.id}
-                      layout
-                      initial={{ opacity: 0, scale: 0.9 }}
-                      animate={{ opacity: 1, scale: 1 }}
-                      exit={{ opacity: 0, scale: 0.9 }}
-                      onClick={() => toggleFlip(card.id)}
-                      className="relative cursor-pointer group"
+              {topic.flashcards.map((card) => {
+                const flipped = flippedCards.has(card.id);
+                return (
+                  <div
+                    key={card.id}
+                    onClick={() => toggleFlip(card.id)}
+                    className="relative cursor-pointer group"
+                  >
+                    <div className={`p-4 rounded-xl border-2 min-h-[100px] flex items-center justify-center text-center transition-all
+                      ${flipped
+                        ? "bg-secondary/10 border-secondary/30"
+                        : "bg-primary/5 border-primary/20 hover:border-primary/40"
+                      }`}
                     >
-                      <div className={`p-4 rounded-xl border-2 min-h-[100px] flex items-center justify-center text-center transition-all
-                        ${flipped
-                          ? "bg-secondary/10 border-secondary/30"
-                          : "bg-primary/5 border-primary/20 hover:border-primary/40"
-                        }`}
-                      >
-                        <div>
-                          <p className="text-xs text-muted-foreground mb-1">
-                            {flipped ? "Resposta" : "Pergunta"}
-                          </p>
-                          <p className="font-medium text-sm">
-                            {flipped ? card.verso : card.frente}
-                          </p>
-                        </div>
-                        <button
-                          onClick={(e) => { e.stopPropagation(); removeFlashcard(card.id); }}
-                          className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 text-muted-foreground hover:text-destructive transition-all"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                        <RotateCcw className="absolute bottom-2 right-2 w-3 h-3 text-muted-foreground/40" />
+                      <div>
+                        <p className="text-xs text-muted-foreground mb-1">
+                          {flipped ? "Resposta" : "Pergunta"}
+                        </p>
+                        <p className="font-medium text-sm">
+                          {flipped ? card.verso : card.frente}
+                        </p>
                       </div>
-                    </motion.div>
-                  );
-                })}
-              </AnimatePresence>
+                      <button
+                        onClick={(e) => { e.stopPropagation(); removeFlashcard(card.id); }}
+                        className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 text-muted-foreground hover:text-destructive transition-all"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                      <RotateCcw className="absolute bottom-2 right-2 w-3 h-3 text-muted-foreground/40" />
+                    </div>
+                  </div>
+                );
+              })}
             </div>
 
             {topic.flashcards.length === 0 && (

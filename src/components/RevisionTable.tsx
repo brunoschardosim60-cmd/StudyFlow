@@ -2,7 +2,6 @@ import { StudyTopic, REVISION_INTERVALS } from "@/lib/studyData";
 import { SubjectBadge } from "./SubjectBadge";
 import { StarRating } from "./StarRating";
 import { Check, Trash2, StickyNote, Brain } from "lucide-react";
-import { motion } from "framer-motion";
 
 interface RevisionTableProps {
   topics: StudyTopic[];
@@ -45,11 +44,8 @@ export function RevisionTable({ topics, onToggleRevision, onRatingChange, onDele
           </thead>
           <tbody>
             {topics.map((topic, rowIdx) => (
-              <motion.tr
+              <tr
                 key={topic.id}
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                transition={{ delay: rowIdx * 0.03 }}
                 className="border-b border-border/50 hover:bg-muted/20 transition-colors"
               >
                 <td className="p-3 font-medium max-w-[200px] truncate">{topic.tema}</td>
@@ -102,7 +98,7 @@ export function RevisionTable({ topics, onToggleRevision, onRatingChange, onDele
                     </button>
                   </div>
                 </td>
-              </motion.tr>
+              </tr>
             ))}
           </tbody>
         </table>

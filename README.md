@@ -1,3 +1,3 @@
-# Welcome to your Lovable project
+# StudyFlow
 
-TODO: Document your project here
+Aplicacao para organizar estudos, revisoes e anotacoes.

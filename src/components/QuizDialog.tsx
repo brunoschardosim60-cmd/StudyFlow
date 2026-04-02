@@ -4,7 +4,6 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { Button } from "@/components/ui/button";
 import { supabase } from "@/integrations/supabase/client";
 import { Brain, CheckCircle2, XCircle, Loader2 } from "lucide-react";
-import { motion } from "framer-motion";
 
 interface QuizQuestion {
   pergunta: string;
@@ -39,19 +38,27 @@ export function QuizDialog({ topic, open, onClose }: QuizDialogProps) {
     setFinished(false);
 
     try {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 15000);
+
       const { data, error: fnError } = await supabase.functions.invoke("generate-quiz", {
         body: { tema: topic.tema, materia: topic.materia },
       });
 
+      clearTimeout(timeoutId);
+
       if (fnError) throw fnError;
-      if (data?.questions) {
-        setQuestions(data.questions);
-      } else {
+      if (!data?.questions || !Array.isArray(data.questions)) {
         throw new Error("Formato de resposta inválido");
       }
+      
+      setQuestions(data.questions);
     } catch (e: any) {
       console.error("Quiz error:", e);
-      setError(e.message || "Erro ao gerar quiz. Tente novamente.");
+      const errorMsg = e.message?.includes("timeout") 
+        ? "IA demorou demais. Tente novamente."
+        : e.message || "Erro ao gerar quiz. Tente novamente.";
+      setError(errorMsg);
     } finally {
       setLoading(false);
     }
@@ -125,12 +132,7 @@ export function QuizDialog({ topic, open, onClose }: QuizDialogProps) {
         )}
 
         {q && !finished && (
-          <motion.div
-            key={currentQ}
-            initial={{ opacity: 0, x: 20 }}
-            animate={{ opacity: 1, x: 0 }}
-            className="space-y-4"
-          >
+          <div className="space-y-4">
             <div className="flex justify-between items-center text-sm text-muted-foreground">
               <span>Questão {currentQ + 1} de {questions.length}</span>
               <span>Acertos: {score}</span>
@@ -161,11 +163,7 @@ export function QuizDialog({ topic, open, onClose }: QuizDialogProps) {
             </div>
 
             {selectedAnswer !== null && (
-              <motion.div
-                initial={{ opacity: 0, y: 8 }}
-                animate={{ opacity: 1, y: 0 }}
-                className="space-y-3"
-              >
+              <div className="space-y-3">
                 <div className={`p-3 rounded-lg text-sm ${selectedAnswer === q.correta ? "bg-secondary/10 text-secondary" : "bg-destructive/10 text-destructive"}`}>
                   {selectedAnswer === q.correta ? (
                     <div className="flex items-center gap-2">
@@ -181,17 +179,13 @@ export function QuizDialog({ topic, open, onClose }: QuizDialogProps) {
                 <Button onClick={nextQuestion} size="sm">
                   {currentQ + 1 >= questions.length ? "Ver resultado" : "Próxima"}
                 </Button>
-              </motion.div>
+              </div>
             )}
-          </motion.div>
+          </div>
         )}
 
         {finished && (
-          <motion.div
-            initial={{ opacity: 0, scale: 0.95 }}
-            animate={{ opacity: 1, scale: 1 }}
-            className="text-center py-6 space-y-4"
-          >
+          <div className="text-center py-6 space-y-4">
             <div className={`w-20 h-20 rounded-full mx-auto flex items-center justify-center text-2xl font-heading font-bold
               ${score >= questions.length * 0.7 ? "bg-secondary/15 text-secondary" : score >= questions.length * 0.4 ? "bg-accent/15 text-accent" : "bg-destructive/15 text-destructive"}`}
             >
@@ -209,7 +203,7 @@ export function QuizDialog({ topic, open, onClose }: QuizDialogProps) {
               </Button>
               <Button onClick={() => { onClose(); resetQuiz(); }}>Fechar</Button>
             </div>
-          </motion.div>
+          </div>
         )}
       </DialogContent>
     </Dialog>
