@@ -1,11 +1,12 @@
 import { StudyTopic } from "@/lib/studyData";
 import { SubjectBadge } from "./SubjectBadge";
+import { Button } from "./ui/button";
 import { AlertTriangle } from "lucide-react";
-import { motion } from "framer-motion";
 
 interface OverdueRevisionsProps {
   revisions: { topic: StudyTopic; revisionIndex: number; date: string }[];
   onComplete: (topicId: string, revisionIndex: number) => void;
+  onReschedule: (topicId: string, revisionIndex: number) => void;
 }
 
 function formatDate(iso: string) {
@@ -20,40 +21,54 @@ function daysOverdue(date: string) {
   return Math.floor((today.getTime() - d.getTime()) / 86400000);
 }
 
-export function OverdueRevisions({ revisions, onComplete }: OverdueRevisionsProps) {
+function severityClasses(days: number) {
+  if (days >= 8) return "border-destructive bg-destructive/15";
+  if (days >= 3) return "border-destructive/60 bg-destructive/10";
+  return "border-destructive/40 bg-destructive/5";
+}
+
+export function OverdueRevisions({ revisions, onComplete, onReschedule }: OverdueRevisionsProps) {
   if (revisions.length === 0) return null;
 
   return (
     <div className="glass-card rounded-xl p-5 border-destructive/30">
-      <div className="flex items-center gap-2 mb-4">
+      <div className="flex items-center gap-2 mb-4 flex-wrap">
         <AlertTriangle className="w-5 h-5 text-destructive" />
         <h3 className="font-heading font-semibold text-lg">Revisões atrasadas</h3>
-        <span className="ml-auto bg-destructive/10 text-destructive text-xs font-bold px-2.5 py-1 rounded-full">
+        <span className="sm:ml-auto bg-destructive/10 text-destructive text-xs font-bold px-2.5 py-1 rounded-full">
           {revisions.length} atrasada{revisions.length > 1 ? "s" : ""}
         </span>
       </div>
       <div className="space-y-2">
-        {revisions.map(({ topic, revisionIndex, date }, i) => (
-          <motion.div
+        {revisions.map(({ topic, revisionIndex, date }) => {
+          const overdueDays = daysOverdue(date);
+          return (
+          <div
             key={`${topic.id}-${revisionIndex}`}
-            initial={{ opacity: 0, x: -12 }}
-            animate={{ opacity: 1, x: 0 }}
-            transition={{ delay: i * 0.03 }}
-            className="flex items-center gap-3 p-3 rounded-lg bg-destructive/5 hover:bg-destructive/10 transition-colors"
+            className={`flex items-center gap-3 p-3 rounded-lg border transition-colors ${severityClasses(overdueDays)}`}
           >
             <button
               onClick={() => onComplete(topic.id, revisionIndex)}
-              className="w-6 h-6 rounded-full border-2 border-destructive/40 hover:border-destructive hover:bg-destructive/10 transition-all flex items-center justify-center shrink-0"
+              className="w-11 h-11 sm:w-6 sm:h-6 rounded-full border-2 border-destructive/40 hover:border-destructive hover:bg-destructive/10 transition-all flex items-center justify-center shrink-0"
             />
             <div className="flex-1 min-w-0">
               <p className="font-medium text-sm truncate">{topic.tema}</p>
               <p className="text-xs text-destructive/70">
-                R{revisionIndex + 1} · {formatDate(date)} · {daysOverdue(date)} dia{daysOverdue(date) > 1 ? "s" : ""} atrasado
+                R{revisionIndex + 1} · {formatDate(date)} · {overdueDays} dia{overdueDays > 1 ? "s" : ""} atrasado
               </p>
             </div>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => onReschedule(topic.id, revisionIndex)}
+              className="h-9"
+            >
+              Reagendar
+            </Button>
             <SubjectBadge subject={topic.materia} />
-          </motion.div>
-        ))}
+          </div>
+          );
+        })}
       </div>
     </div>
   );

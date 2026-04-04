@@ -4,10 +4,12 @@ import { Button } from "@/components/ui/button";
 import { StudySession } from "@/lib/studyData";
 
 interface StudyTimerProps {
+  activeTopicId?: string;
+  activeSubject?: string;
   onSessionEnd: (session: StudySession) => void;
 }
 
-export function StudyTimer({ onSessionEnd }: StudyTimerProps) {
+export function StudyTimer({ activeTopicId, activeSubject, onSessionEnd }: StudyTimerProps) {
   const [running, setRunning] = useState(false);
   const [elapsed, setElapsed] = useState(0);
   const startRef = useRef<number | null>(null);
@@ -18,7 +20,7 @@ export function StudyTimer({ onSessionEnd }: StudyTimerProps) {
       startRef.current = Date.now() - elapsed;
       intervalRef.current = setInterval(() => {
         setElapsed(Date.now() - (startRef.current || Date.now()));
-      }, 100);
+      }, 1000);
     } else if (intervalRef.current) {
       clearInterval(intervalRef.current);
     }
@@ -40,6 +42,8 @@ export function StudyTimer({ onSessionEnd }: StudyTimerProps) {
     if (elapsed > 1000) {
       const session: StudySession = {
         id: crypto.randomUUID(),
+        topicId: activeTopicId ?? null,
+        subject: activeSubject ?? null,
         start: new Date(Date.now() - elapsed).toISOString(),
         end: new Date().toISOString(),
         durationMs: elapsed,
@@ -53,9 +57,14 @@ export function StudyTimer({ onSessionEnd }: StudyTimerProps) {
   return (
     <div className="glass-card rounded-xl p-4 flex items-center gap-4">
       <Timer className="w-5 h-5 text-primary" />
-      <span className="font-mono text-2xl font-bold tabular-nums tracking-wider">
-        {formatTime(elapsed)}
-      </span>
+      <div>
+        <span className="font-mono text-2xl font-bold tabular-nums tracking-wider block">
+          {formatTime(elapsed)}
+        </span>
+        {activeSubject && (
+          <span className="text-xs text-muted-foreground">Foco: {activeSubject}</span>
+        )}
+      </div>
       <div className="flex gap-2 ml-auto">
         {!running ? (
           <Button size="sm" onClick={() => setRunning(true)} className="gap-1.5">

@@ -4,7 +4,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Plus, BookOpen, Trash2, Loader2 } from "lucide-react";
+import { Plus, BookOpen, Trash2, Loader2, ArrowLeft } from "lucide-react";
 import { toast } from "sonner";
 import { ALL_SUBJECTS } from "@/lib/studyData";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -97,13 +97,23 @@ export default function Notebooks() {
 
   return (
     <div className="min-h-screen bg-background">
-      <div className="container max-w-5xl mx-auto px-4 py-8 space-y-6">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <BookOpen className="w-6 h-6 text-primary" />
-            <h1 className="font-heading text-2xl font-bold">Meus Cadernos</h1>
+      <div className="container max-w-5xl mx-auto px-3 sm:px-4 py-6 sm:py-8 space-y-5 sm:space-y-6">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-2 sm:gap-3">
+            <Button
+              variant="outline"
+              size="icon"
+              onClick={() => navigate("/")}
+              className="rounded-lg h-11 w-11 sm:h-10 sm:w-10"
+              title="Voltar"
+              aria-label="Voltar"
+            >
+              <ArrowLeft className="w-4 h-4" />
+            </Button>
+            <BookOpen className="w-5 h-5 sm:w-6 sm:h-6 text-primary" />
+            <h1 className="font-heading text-xl sm:text-2xl font-bold">Meus Cadernos</h1>
           </div>
-          <Button onClick={() => setShowNew(true)} className="gap-1.5">
+          <Button onClick={() => setShowNew(true)} className="gap-1.5 w-full sm:w-auto">
             <Plus className="w-4 h-4" /> Novo Caderno
           </Button>
         </div>
@@ -121,7 +131,7 @@ export default function Notebooks() {
               <div className="space-y-1">
                 <p className="text-xs text-muted-foreground">Matéria (opcional)</p>
                 <Select value={newSubject} onValueChange={(v) => setNewSubject(v === "__none__" ? "" : v)}>
-                  <SelectTrigger className="w-[180px]">
+                  <SelectTrigger className="w-full sm:w-[180px]">
                     <SelectValue placeholder="Sem matéria" />
                   </SelectTrigger>
                   <SelectContent>
@@ -134,18 +144,18 @@ export default function Notebooks() {
               </div>
               <div className="space-y-1">
                 <p className="text-xs text-muted-foreground">Cor da capa</p>
-                <div className="flex gap-1.5">
+                <div className="flex gap-1.5 flex-wrap max-w-[220px] sm:max-w-none">
                   {COVER_COLORS.map((c) => (
                     <button
                       key={c}
                       onClick={() => setNewColor(c)}
-                      className={`w-7 h-7 rounded-lg transition-all ${newColor === c ? "ring-2 ring-offset-2 ring-primary scale-110" : ""}`}
+                      className={`w-11 h-11 sm:w-7 sm:h-7 rounded-lg transition-all ${newColor === c ? "ring-2 ring-offset-2 ring-primary scale-110" : ""}`}
                       style={{ backgroundColor: c }}
                     />
                   ))}
                 </div>
               </div>
-              <div className="flex gap-2 ml-auto">
+              <div className="flex gap-2 ml-auto w-full sm:w-auto">
                 <Button variant="ghost" size="sm" onClick={() => setShowNew(false)}>Cancelar</Button>
                 <Button size="sm" onClick={createNotebook} disabled={creating}>
                   {creating && <Loader2 className="w-3.5 h-3.5 mr-1 animate-spin" />}
@@ -165,7 +175,7 @@ export default function Notebooks() {
             </Button>
           </div>
         ) : (
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 md:grid-cols-4 gap-3 sm:gap-4">
             {notebooks.map((nb) => (
               <div
                 key={nb.id}
@@ -178,7 +188,7 @@ export default function Notebooks() {
                 >
                   <button
                     onClick={(e) => deleteNotebook(nb.id, e)}
-                    className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 bg-black/30 rounded-lg p-1.5 text-white hover:bg-black/50 transition-all"
+                    className="absolute top-2 right-2 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 bg-black/30 rounded-lg min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 p-2 sm:p-1.5 text-white hover:bg-black/50 transition-all"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>

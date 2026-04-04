@@ -3,8 +3,11 @@ import { useParams, useNavigate } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import {
   ArrowLeft, Plus, Trash2, ChevronLeft, ChevronRight, Loader2, Pencil, Type, Maximize2, Minimize2,
+  Brain, Sparkles, BookPlus, CheckCircle2, XCircle,
 } from "lucide-react";
 import { toast } from "sonner";
 import { RichEditor } from "@/components/notebook/RichEditor";
@@ -18,6 +21,8 @@ import {
 } from "@/components/notebook/DrawingCanvas";
 import { DrawingToolbar } from "@/components/notebook/DrawingToolbar";
 import { StickyNote, type StickyNoteData } from "@/components/notebook/StickyNote";
+import { ALL_SUBJECTS, createTopic, loadTopics, saveTopics, type Flashcard, type Subject } from "@/lib/studyData";
+import { toLocalDateStr } from "@/lib/dateUtils";
 
 interface NotebookPage {
   id: string;
@@ -41,10 +46,24 @@ interface DrawingState {
   mathSuggestions: MathSuggestion[];
 }
 
+interface NotebookStudyLink {
+  subject: Subject;
+  topicId: string | null;
+  topicTitle: string;
+}
+
+interface NotebookQuizQuestion {
+  pergunta: string;
+  alternativas: string[];
+  correta: number;
+  explicacao: string;
+}
+
 const emptyDrawing: DrawingState = { strokes: [], stickyNotes: [], mathSuggestions: [] };
 const SUGGESTION_FADE_MS = 10_000;
 const STATUS_RESOLVED_MS = 1500;
 const SOLVE_COOLDOWN_MS = 2500;
+const NOTEBOOK_LINKS_STORAGE_KEY = "studyflow.notebook.page-links";
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
@@ -142,6 +161,16 @@ export default function NotebookEditor() {
   const [penWidth, setPenWidth] = useState(2);
   const [solvingMath, setSolvingMath] = useState(false);
   const [mathStatus, setMathStatus] = useState<"idle" | "processing" | "resolved">("idle");
+  const [selectedSubject, setSelectedSubject] = useState<Subject>("Matemática");
+  const [pageLinks, setPageLinks] = useState<Record<string, NotebookStudyLink>>({});
+  const [generatingStudy, setGeneratingStudy] = useState<"none" | "flashcards" | "quiz">("none");
+  const [quizDifficulty, setQuizDifficulty] = useState<"facil" | "medio" | "dificil">("medio");
+  const [quizDialogOpen, setQuizDialogOpen] = useState(false);
+  const [quizQuestions, setQuizQuestions] = useState<NotebookQuizQuestion[]>([]);
+  const [quizIndex, setQuizIndex] = useState(0);
+  const [quizSelected, setQuizSelected] = useState<number | null>(null);
+  const [quizScore, setQuizScore] = useState(0);
+  const [quizFinished, setQuizFinished] = useState(false);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const solveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const statusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -156,6 +185,15 @@ export default function NotebookEditor() {
   useEffect(() => {
     if (user && id) loadData();
   }, [user, id]);
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(NOTEBOOK_LINKS_STORAGE_KEY);
+      if (raw) setPageLinks(JSON.parse(raw));
+    } catch {
+      setPageLinks({});
+    }
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -179,6 +217,9 @@ export default function NotebookEditor() {
       }
 
       setNotebook(nbRes.data);
+      if (nbRes.data.subject && ALL_SUBJECTS.includes(nbRes.data.subject as Subject)) {
+        setSelectedSubject(nbRes.data.subject as Subject);
+      }
 
       if (!pagesRes.data || pagesRes.data.length === 0) {
         const { data, error } = await supabase
@@ -223,6 +264,8 @@ export default function NotebookEditor() {
   };
 
   const page = pages[currentPage];
+  const pageKey = id && page ? `${id}:${page.id}` : "";
+  const currentLink = pageKey ? pageLinks[pageKey] : undefined;
 
   const getDrawingState = (): DrawingState => {
     if (!page?.drawing_data) return emptyDrawing;
@@ -542,6 +585,146 @@ export default function NotebookEditor() {
     setCurrentPage(Math.min(currentPage, newPages.length - 1));
   };
 
+  const persistPageLinks = (next: Record<string, NotebookStudyLink>) => {
+    setPageLinks(next);
+    localStorage.setItem(NOTEBOOK_LINKS_STORAGE_KEY, JSON.stringify(next));
+  };
+
+  const updateCurrentPageLink = (link: NotebookStudyLink) => {
+    if (!pageKey) return;
+    persistPageLinks({ ...pageLinks, [pageKey]: link });
+  };
+
+  const getPlainPageText = () => {
+    const html = page?.content || "";
+    return html
+      .replace(/<[^>]*>/g, " ")
+      .replace(/&nbsp;/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  };
+
+  const ensureLinkedTopic = () => {
+    const allTopics = loadTopics();
+    const linked = currentLink?.topicId ? allTopics.find((t) => t.id === currentLink.topicId) : null;
+    if (linked) return { allTopics, topic: linked };
+
+    const text = getPlainPageText();
+    const topicName = currentLink?.topicTitle || text.slice(0, 60) || `${notebook?.title || "Caderno"} - pág ${currentPage + 1}`;
+    const newTopic = createTopic(topicName, selectedSubject, toLocalDateStr(new Date()), false);
+    const nextTopics = [...allTopics, newTopic];
+    saveTopics(nextTopics);
+    updateCurrentPageLink({ subject: selectedSubject, topicId: newTopic.id, topicTitle: newTopic.tema });
+    return { allTopics: nextTopics, topic: newTopic };
+  };
+
+  const handleCreateTopicFromPage = () => {
+    const text = getPlainPageText();
+    const topicName = text.slice(0, 60) || `${notebook?.title || "Caderno"} - pág ${currentPage + 1}`;
+    const newTopic = createTopic(topicName, selectedSubject, toLocalDateStr(new Date()), false);
+    const topics = loadTopics();
+    saveTopics([...topics, newTopic]);
+    updateCurrentPageLink({ subject: selectedSubject, topicId: newTopic.id, topicTitle: newTopic.tema });
+    toast.success("Tópico criado a partir da página.");
+  };
+
+  const handleGenerateFlashcardsFromPage = async () => {
+    setGeneratingStudy("flashcards");
+    try {
+      const { allTopics, topic } = ensureLinkedTopic();
+      const notes = getPlainPageText();
+      const { data, error } = await supabase.functions.invoke("generate-flashcards", {
+        body: {
+          tema: topic.tema,
+          materia: topic.materia,
+          notas: notes,
+          quantidade: 8,
+        },
+      });
+      if (error) throw error;
+
+      const generated: Flashcard[] = (data?.flashcards || []).map((c: any) => ({
+        id: crypto.randomUUID(),
+        frente: c.frente,
+        verso: c.verso,
+      }));
+
+      const dedupe = new Map<string, Flashcard>();
+      const nextTopics = allTopics.map((t) => {
+        if (t.id !== topic.id) return t;
+        [...t.flashcards, ...generated].forEach((card) => {
+          const key = `${card.frente.toLowerCase().trim()}::${card.verso.toLowerCase().trim()}`;
+          if (!dedupe.has(key)) dedupe.set(key, card);
+        });
+        return { ...t, notas: notes || t.notas, flashcards: Array.from(dedupe.values()) };
+      });
+
+      saveTopics(nextTopics);
+      toast.success(`${generated.length} flashcards gerados para esta página.`);
+    } catch (error) {
+      console.error(error);
+      toast.error("Não foi possível gerar flashcards da página.");
+    } finally {
+      setGeneratingStudy("none");
+    }
+  };
+
+  const resetNotebookQuiz = () => {
+    setQuizQuestions([]);
+    setQuizIndex(0);
+    setQuizSelected(null);
+    setQuizScore(0);
+    setQuizFinished(false);
+  };
+
+  const handleGenerateQuizFromPage = async () => {
+    setGeneratingStudy("quiz");
+    try {
+      const { topic } = ensureLinkedTopic();
+      const notes = getPlainPageText();
+      const { data, error } = await supabase.functions.invoke("generate-quiz", {
+        body: {
+          tema: topic.tema,
+          materia: topic.materia,
+          dificuldade: quizDifficulty,
+          contexto: {
+            dominio: topic.rating,
+            errosRecentes: topic.quizErrors ?? [],
+            notas: notes,
+          },
+        },
+      });
+      if (error) throw error;
+      if (!Array.isArray(data?.questions) || data.questions.length === 0) throw new Error("Quiz vazio");
+
+      resetNotebookQuiz();
+      setQuizQuestions(data.questions);
+      setQuizDialogOpen(true);
+    } catch (error) {
+      console.error(error);
+      toast.error("Não foi possível gerar quiz da página.");
+    } finally {
+      setGeneratingStudy("none");
+    }
+  };
+
+  const answerNotebookQuiz = (idx: number) => {
+    if (quizSelected !== null) return;
+    setQuizSelected(idx);
+    if (idx === quizQuestions[quizIndex].correta) {
+      setQuizScore((value) => value + 1);
+    }
+  };
+
+  const nextNotebookQuiz = () => {
+    if (quizIndex + 1 >= quizQuestions.length) {
+      setQuizFinished(true);
+      return;
+    }
+    setQuizIndex((value) => value + 1);
+    setQuizSelected(null);
+  };
+
   if (loading) {
     return (
       <div className="min-h-screen bg-background flex items-center justify-center">
@@ -554,18 +737,18 @@ export default function NotebookEditor() {
     <div className="min-h-screen bg-background flex flex-col">
       {/* Header */}
       <header className="border-b border-border bg-card/50 backdrop-blur-sm sticky top-0 z-40">
-        <div className="container max-w-7xl mx-auto px-4 py-2 flex items-center gap-3">
-          <Button variant="ghost" size="icon" onClick={() => navigate("/notebooks")}>
+        <div className="container max-w-7xl mx-auto px-3 sm:px-4 py-2 flex flex-wrap items-center gap-2 sm:gap-3">
+          <Button variant="ghost" size="icon" onClick={() => navigate("/notebooks")} className="h-11 w-11 sm:h-10 sm:w-10">
             <ArrowLeft className="w-5 h-5" />
           </Button>
-          <h1 className="font-heading font-bold text-lg truncate flex-1">{notebook?.title}</h1>
+          <h1 className="font-heading font-bold text-base sm:text-lg truncate min-w-0 flex-1">{notebook?.title}</h1>
 
           {/* Mode toggle */}
-          <div className="flex items-center bg-muted rounded-lg p-0.5 gap-0.5">
+          <div className="order-4 sm:order-none w-full sm:w-auto flex items-center bg-muted rounded-lg p-0.5 gap-0.5 overflow-x-auto">
             <button
               type="button"
               onClick={() => setMode("text")}
-              className={`flex items-center gap-1 px-3 py-1 rounded-md text-sm font-medium transition-all ${
+              className={`flex items-center gap-1 px-4 py-2 sm:px-3 sm:py-1 rounded-md text-sm font-medium transition-all whitespace-nowrap ${
                 mode === "text" ? "bg-background text-foreground shadow-sm" : "text-muted-foreground"
               }`}
             >
@@ -575,7 +758,7 @@ export default function NotebookEditor() {
             <button
               type="button"
               onClick={() => setMode("draw")}
-              className={`flex items-center gap-1 px-3 py-1 rounded-md text-sm font-medium transition-all ${
+              className={`flex items-center gap-1 px-4 py-2 sm:px-3 sm:py-1 rounded-md text-sm font-medium transition-all whitespace-nowrap ${
                 mode === "draw" ? "bg-background text-foreground shadow-sm" : "text-muted-foreground"
               }`}
             >
@@ -584,24 +767,75 @@ export default function NotebookEditor() {
             </button>
           </div>
 
+          <div className="order-6 sm:order-none w-full sm:w-auto flex items-center gap-2 overflow-x-auto">
+            <Select value={selectedSubject} onValueChange={(v) => setSelectedSubject(v as Subject)}>
+              <SelectTrigger className="h-9 min-w-[150px]">
+                <SelectValue placeholder="Matéria" />
+              </SelectTrigger>
+              <SelectContent>
+                {ALL_SUBJECTS.map((subject) => (
+                  <SelectItem key={subject} value={subject}>{subject}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+
+            <Button variant="outline" size="sm" className="gap-1.5" onClick={handleCreateTopicFromPage}>
+              <BookPlus className="w-4 h-4" /> Criar tópico
+            </Button>
+
+            <Button
+              variant="outline"
+              size="sm"
+              className="gap-1.5"
+              onClick={handleGenerateFlashcardsFromPage}
+              disabled={generatingStudy !== "none"}
+            >
+              {generatingStudy === "flashcards" ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
+              Flashcards
+            </Button>
+
+            <div className="flex items-center gap-1 rounded-md border px-1 py-1">
+              <Button size="sm" variant={quizDifficulty === "facil" ? "default" : "ghost"} onClick={() => setQuizDifficulty("facil")}>F</Button>
+              <Button size="sm" variant={quizDifficulty === "medio" ? "default" : "ghost"} onClick={() => setQuizDifficulty("medio")}>M</Button>
+              <Button size="sm" variant={quizDifficulty === "dificil" ? "default" : "ghost"} onClick={() => setQuizDifficulty("dificil")}>D</Button>
+            </div>
+
+            <Button
+              variant="outline"
+              size="sm"
+              className="gap-1.5"
+              onClick={handleGenerateQuizFromPage}
+              disabled={generatingStudy !== "none"}
+            >
+              {generatingStudy === "quiz" ? <Loader2 className="w-4 h-4 animate-spin" /> : <Brain className="w-4 h-4" />}
+              Quiz da página
+            </Button>
+
+            {currentLink?.topicTitle && (
+              <span className="text-xs text-muted-foreground whitespace-nowrap rounded-md border px-2 py-1">
+                Vinculado: {currentLink.topicTitle}
+              </span>
+            )}
+          </div>
+
           <Button
             variant="ghost"
             size="icon"
             onClick={() => setExpandedEditor((v) => !v)}
-            className="h-8 w-8"
+            className="h-11 w-11 sm:h-8 sm:w-8 order-3 sm:order-none"
             title={expandedEditor ? "Voltar tamanho normal" : "Ampliar para tela toda"}
           >
             {expandedEditor ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
           </Button>
 
           {/* Page nav */}
-          <div className="flex items-center gap-1 ml-auto">
+          <div className="order-5 sm:order-none w-full sm:w-auto flex items-center gap-1 sm:ml-auto overflow-x-auto pb-0.5 sm:pb-0">
             <Button
               variant="ghost"
               size="icon"
               onClick={() => setCurrentPage((p) => Math.max(0, p - 1))}
               disabled={currentPage === 0}
-              className="h-8 w-8"
+              className="h-11 w-11 sm:h-8 sm:w-8"
             >
               <ChevronLeft className="w-4 h-4" />
             </Button>
@@ -613,15 +847,15 @@ export default function NotebookEditor() {
               size="icon"
               onClick={() => setCurrentPage((p) => Math.min(pages.length - 1, p + 1))}
               disabled={currentPage === pages.length - 1}
-              className="h-8 w-8"
+              className="h-11 w-11 sm:h-8 sm:w-8"
             >
               <ChevronRight className="w-4 h-4" />
             </Button>
-            <Button variant="ghost" size="icon" onClick={addPage} className="h-8 w-8">
+            <Button variant="ghost" size="icon" onClick={addPage} className="h-11 w-11 sm:h-8 sm:w-8">
               <Plus className="w-4 h-4" />
             </Button>
             {pages.length > 1 && (
-              <Button variant="ghost" size="icon" onClick={deletePage} className="h-8 w-8 text-destructive">
+              <Button variant="ghost" size="icon" onClick={deletePage} className="h-11 w-11 sm:h-8 sm:w-8 text-destructive">
                 <Trash2 className="w-4 h-4" />
               </Button>
             )}
@@ -689,6 +923,79 @@ export default function NotebookEditor() {
           ))}
         </div>
       </div>
+
+      <Dialog
+        open={quizDialogOpen}
+        onOpenChange={(open) => {
+          setQuizDialogOpen(open);
+          if (!open) resetNotebookQuiz();
+        }}
+      >
+        <DialogContent className="max-w-xl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Brain className="w-5 h-5 text-accent" /> Quiz da página
+            </DialogTitle>
+          </DialogHeader>
+
+          {quizQuestions.length > 0 && !quizFinished && (
+            <div className="space-y-4">
+              <div className="text-sm text-muted-foreground flex justify-between">
+                <span>Questão {quizIndex + 1} de {quizQuestions.length}</span>
+                <span>Acertos: {quizScore}</span>
+              </div>
+              <p className="font-medium">{quizQuestions[quizIndex].pergunta}</p>
+
+              <div className="space-y-2">
+                {quizQuestions[quizIndex].alternativas.map((alternative, idx) => {
+                  let style = "border-border hover:border-primary/40 hover:bg-primary/5";
+                  if (quizSelected !== null) {
+                    if (idx === quizQuestions[quizIndex].correta) style = "border-secondary bg-secondary/10";
+                    else if (idx === quizSelected) style = "border-destructive bg-destructive/10";
+                    else style = "border-border opacity-60";
+                  }
+
+                  return (
+                    <button
+                      key={idx}
+                      onClick={() => answerNotebookQuiz(idx)}
+                      disabled={quizSelected !== null}
+                      className={`w-full text-left p-3 rounded-lg border-2 text-sm transition-all ${style}`}
+                    >
+                      <span className="font-medium mr-2">{String.fromCharCode(65 + idx)})</span>
+                      {alternative}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {quizSelected !== null && (
+                <div className="space-y-3">
+                  <div className={`p-3 rounded-lg text-sm ${quizSelected === quizQuestions[quizIndex].correta ? "bg-secondary/10 text-secondary" : "bg-destructive/10 text-destructive"}`}>
+                    {quizSelected === quizQuestions[quizIndex].correta ? (
+                      <span className="flex items-center gap-2"><CheckCircle2 className="w-4 h-4" /> Correto</span>
+                    ) : (
+                      <span className="flex items-center gap-2"><XCircle className="w-4 h-4" /> Incorreto</span>
+                    )}
+                  </div>
+                  <p className="text-sm text-muted-foreground">{quizQuestions[quizIndex].explicacao}</p>
+                  <Button onClick={nextNotebookQuiz} size="sm">
+                    {quizIndex + 1 >= quizQuestions.length ? "Ver resultado" : "Próxima"}
+                  </Button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {quizFinished && (
+            <div className="text-center py-4 space-y-3">
+              <div className="text-2xl font-heading font-bold">{quizScore}/{quizQuestions.length}</div>
+              <p className="text-sm text-muted-foreground">Desempenho desta página concluído.</p>
+              <Button onClick={() => { setQuizDialogOpen(false); resetNotebookQuiz(); }}>Fechar</Button>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

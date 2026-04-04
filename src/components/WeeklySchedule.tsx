@@ -23,8 +23,8 @@ export function WeeklySchedule({ slots, onChange }: WeeklyScheduleProps) {
 
   return (
     <div className="glass-card rounded-xl overflow-hidden">
-      <div className="overflow-x-auto">
-        <table className="w-full text-sm">
+      <div className="overflow-x-auto px-1 sm:px-0">
+        <table className="w-full min-w-[760px] text-sm">
           <thead>
             <tr className="border-b border-border bg-muted/30">
               <th className="p-3 font-heading font-semibold text-left">Horário</th>

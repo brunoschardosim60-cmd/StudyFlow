@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Clock, ChevronLeft, ChevronRight } from "lucide-react";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell } from "recharts";
 import { Button } from "@/components/ui/button";
@@ -49,7 +49,19 @@ interface StudyHoursCardsProps {
 }
 
 export function StudyHoursCards({ todayHours, weekHours, monthHours, sessions }: StudyHoursCardsProps) {
-  const [weekOffset, setWeekOffset] = useState(0);
+  const [weekOffset, setWeekOffset] = useState(() => {
+    if (typeof window === "undefined") return 0;
+    const savedOffset = Number(window.localStorage.getItem("studyflow.weekOffset"));
+    return Number.isFinite(savedOffset) ? savedOffset : 0;
+  });
+
+  useEffect(() => {
+    window.localStorage.removeItem("studyflow.excludeWeekends");
+  }, []);
+
+  useEffect(() => {
+    window.localStorage.setItem("studyflow.weekOffset", String(weekOffset));
+  }, [weekOffset]);
 
   const currentMonday = getMonday(new Date());
   const viewMonday = new Date(currentMonday);
@@ -68,12 +80,12 @@ export function StudyHoursCards({ todayHours, weekHours, monthHours, sessions }:
 
   return (
     <div className="glass-card rounded-xl p-4 space-y-3">
-      <div className="flex items-center gap-3 flex-wrap">
+      <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
         <Clock className="w-5 h-5 text-accent" />
         <span className="text-sm font-heading font-semibold text-muted-foreground">Horas de estudo</span>
-        <div className="flex gap-4 ml-auto">
+        <div className="flex gap-3 sm:gap-4 ml-0 sm:ml-auto w-full sm:w-auto justify-between sm:justify-start">
           {summaryItems.map((item) => (
-            <div key={item.label} className="text-center">
+            <div key={item.label} className="text-center min-w-[64px]">
               <p className="text-lg font-heading font-bold">{item.value}</p>
               <p className="text-xs text-muted-foreground">{item.label}</p>
             </div>
@@ -83,7 +95,7 @@ export function StudyHoursCards({ todayHours, weekHours, monthHours, sessions }:
 
       {/* Week navigation */}
       <div className="flex items-center justify-between">
-        <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => setWeekOffset((o) => o - 1)}>
+        <Button variant="ghost" size="icon" className="h-11 w-11 sm:h-7 sm:w-7" onClick={() => setWeekOffset((o) => o - 1)}>
           <ChevronLeft className="w-4 h-4" />
         </Button>
         <span className="text-xs font-medium text-muted-foreground">
@@ -92,7 +104,7 @@ export function StudyHoursCards({ todayHours, weekHours, monthHours, sessions }:
         <Button
           variant="ghost"
           size="icon"
-          className="h-7 w-7"
+          className="h-11 w-11 sm:h-7 sm:w-7"
           onClick={() => setWeekOffset((o) => o + 1)}
           disabled={weekOffset >= 0}
         >
@@ -101,7 +113,8 @@ export function StudyHoursCards({ todayHours, weekHours, monthHours, sessions }:
       </div>
 
       {/* Chart */}
-      <div style={{ height: 160 }}>
+      <div className="overflow-x-auto">
+        <div style={{ height: 160, minWidth: 320 }}>
         <ResponsiveContainer width="100%" height="100%">
           <BarChart data={weekData} barCategoryGap="20%">
             <XAxis
@@ -137,6 +150,7 @@ export function StudyHoursCards({ todayHours, weekHours, monthHours, sessions }:
             </Bar>
           </BarChart>
         </ResponsiveContainer>
+        </div>
       </div>
     </div>
   );

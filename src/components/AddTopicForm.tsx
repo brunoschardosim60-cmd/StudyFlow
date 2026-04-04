@@ -3,20 +3,22 @@ import { Subject, ALL_SUBJECTS } from "@/lib/studyData";
 import { Plus } from "lucide-react";
 
 interface AddTopicFormProps {
-  onAdd: (tema: string, materia: Subject, data: string) => void;
+  onAdd: (tema: string, materia: Subject, data: string, skipWeekends: boolean) => void;
 }
 
 export function AddTopicForm({ onAdd }: AddTopicFormProps) {
   const [tema, setTema] = useState("");
   const [materia, setMateria] = useState<Subject>("Matemática");
   const [data, setData] = useState(new Date().toISOString().split("T")[0]);
+  const [skipWeekends, setSkipWeekends] = useState(false);
   const [open, setOpen] = useState(false);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!tema.trim()) return;
-    onAdd(tema.trim(), materia, data);
+    onAdd(tema.trim(), materia, data, skipWeekends);
     setTema("");
+    setSkipWeekends(false);
     setOpen(false);
   };
 
@@ -59,11 +61,20 @@ export function AddTopicForm({ onAdd }: AddTopicFormProps) {
           className="px-3 py-2 rounded-lg bg-muted border border-border text-sm focus:outline-none focus:ring-2 focus:ring-primary/30"
         />
       </div>
-      <div className="flex gap-2">
-        <button type="submit" className="px-4 py-2 rounded-lg bg-primary text-primary-foreground text-sm font-medium hover:opacity-90 transition-opacity">
+      <label className="flex items-center gap-2 text-sm text-muted-foreground select-none">
+        <input
+          type="checkbox"
+          checked={skipWeekends}
+          onChange={(e) => setSkipWeekends(e.target.checked)}
+          className="h-4 w-4 rounded border border-input"
+        />
+        Pular sábado e domingo no cálculo das revisões
+      </label>
+      <div className="flex gap-2 flex-col sm:flex-row">
+        <button type="submit" className="w-full sm:w-auto px-4 py-2 rounded-lg bg-primary text-primary-foreground text-sm font-medium hover:opacity-90 transition-opacity">
           Adicionar
         </button>
-        <button type="button" onClick={() => setOpen(false)} className="px-4 py-2 rounded-lg bg-muted text-muted-foreground text-sm font-medium hover:bg-muted/80 transition-colors">
+        <button type="button" onClick={() => setOpen(false)} className="w-full sm:w-auto px-4 py-2 rounded-lg bg-muted text-muted-foreground text-sm font-medium hover:bg-muted/80 transition-colors">
           Cancelar
         </button>
       </div>

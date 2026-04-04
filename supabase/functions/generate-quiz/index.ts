@@ -9,7 +9,7 @@ serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
 
   try {
-    const { tema, materia } = await req.json();
+    const { tema, materia, dificuldade = "medio", contexto } = await req.json();
     const LOVABLE_API_KEY = Deno.env.get("LOVABLE_API_KEY");
     if (!LOVABLE_API_KEY) throw new Error("LOVABLE_API_KEY is not configured");
 
@@ -26,11 +26,15 @@ serve(async (req) => {
             role: "system",
             content: `Você é um professor especialista que cria questões de múltipla escolha para vestibular e ENEM. 
 Gere exatamente 5 questões sobre o tema dado. Cada questão deve ter 4 alternativas.
+Adapte o nível de dificuldade solicitado (facil, medio, dificil).
+Quando houver contexto do aluno (dominio, errosRecentes, atrasadas), priorize lacunas e erros recorrentes.
 Responda usando a função fornecida.`
           },
           {
             role: "user",
-            content: `Crie 5 questões de múltipla escolha sobre "${tema}" na matéria "${materia}" para um estudante de vestibular/ENEM.`
+            content: `Crie 5 questões de múltipla escolha sobre "${tema}" na matéria "${materia}" para um estudante de vestibular/ENEM.
+Dificuldade: ${dificuldade}.
+Contexto do aluno (pode estar vazio): ${JSON.stringify(contexto ?? {})}.`
           }
         ],
         tools: [

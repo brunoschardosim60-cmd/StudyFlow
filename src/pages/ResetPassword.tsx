@@ -49,7 +49,7 @@ export default function ResetPassword() {
               <Label htmlFor="password">Nova senha</Label>
               <div className="relative">
                 <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-                <Input id="password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" className="pl-10" minLength={6} required />
+                <Input id="password" name="password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" autoComplete="new-password" className="pl-10" minLength={6} required />
               </div>
             </div>
             <Button type="submit" className="w-full" disabled={loading}>

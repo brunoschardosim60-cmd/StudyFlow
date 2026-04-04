@@ -33,16 +33,32 @@ export interface Flashcard {
   verso: string;
 }
 
+export type RevisionDifficulty = "easy" | "medium" | "hard";
+
+export interface RevisionStep {
+  scheduledDate: string | null;
+  completed: boolean;
+  completedAt?: string | null;
+  difficulty?: RevisionDifficulty;
+}
+
 export interface StudyTopic {
   id: string;
   tema: string;
   materia: Subject;
-  dataEstudo: string;
-  revisoes: (string | null)[];
-  concluidas: boolean[];
+  studyDate: string;
+  skipWeekendsRevisions: boolean;
+  revisions: RevisionStep[];
   rating: number;
   notas: string;
   flashcards: Flashcard[];
+  quizAttempts: number;
+  quizLastScore: number | null;
+  quizErrors: string[];
+  // Legacy fields kept temporarily for UI compatibility while migration completes.
+  dataEstudo?: string;
+  revisoes?: (string | null)[];
+  concluidas?: boolean[];
 }
 
 export interface WeeklySlot {
@@ -54,28 +70,133 @@ export interface WeeklySlot {
   concluido: boolean;
 }
 
-export function generateRevisionDates(studyDate: string): string[] {
-  const base = new Date(studyDate);
-  return REVISION_INTERVALS.map((days) => {
-    const d = new Date(base);
-    d.setDate(d.getDate() + days);
-    return d.toISOString().split("T")[0];
+function parseLocalDate(dateStr: string): Date {
+  return new Date(`${dateStr}T12:00:00`);
+}
+
+function toLocalDateStr(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function moveToNextBusinessDay(date: Date): Date {
+  const d = new Date(date);
+  while (d.getDay() === 0 || d.getDay() === 6) {
+    d.setDate(d.getDate() + 1);
+  }
+  return d;
+}
+
+function buildRevisionSteps(dates: (string | null)[], completed: boolean[] = []): RevisionStep[] {
+  return dates.map((scheduledDate, index) => ({
+    scheduledDate,
+    completed: Boolean(completed[index]),
+    completedAt: null,
+    difficulty: "medium",
+  }));
+}
+
+function syncLegacyFields(topic: StudyTopic): StudyTopic {
+  return {
+    ...topic,
+    dataEstudo: topic.studyDate,
+    revisoes: topic.revisions.map((r) => r.scheduledDate),
+    concluidas: topic.revisions.map((r) => r.completed),
+  };
+}
+
+function normalizeTopic(t: any): StudyTopic {
+  const studyDate = t.studyDate ?? t.dataEstudo ?? toLocalDateStr(new Date());
+  const skipWeekendsRevisions = t.skipWeekendsRevisions ?? false;
+
+  const revisions: RevisionStep[] = Array.isArray(t.revisions)
+    ? t.revisions.map((r: any) => ({
+        scheduledDate: r?.scheduledDate ?? null,
+        completed: Boolean(r?.completed),
+        completedAt: r?.completedAt ?? null,
+        difficulty: r?.difficulty ?? "medium",
+      }))
+    : buildRevisionSteps(t.revisoes ?? generateRevisionDates(studyDate, skipWeekendsRevisions), t.concluidas ?? []);
+
+  return syncLegacyFields({
+    id: t.id ?? crypto.randomUUID(),
+    tema: t.tema ?? "Tema",
+    materia: t.materia ?? "Matemática",
+    studyDate,
+    skipWeekendsRevisions,
+    revisions,
+    rating: t.rating ?? 0,
+    notas: t.notas ?? "",
+    flashcards: t.flashcards ?? [],
+    quizAttempts: t.quizAttempts ?? 0,
+    quizLastScore: t.quizLastScore ?? null,
+    quizErrors: t.quizErrors ?? [],
   });
 }
 
-export function createTopic(tema: string, materia: Subject, dataEstudo: string): StudyTopic {
-  const revisoes = generateRevisionDates(dataEstudo);
-  return {
+export function generateRevisionDates(studyDate: string, skipWeekends = false): string[] {
+  const base = parseLocalDate(studyDate);
+
+  if (!skipWeekends) {
+    return REVISION_INTERVALS.map((days) => {
+      const d = new Date(base);
+      d.setDate(d.getDate() + days);
+      return toLocalDateStr(d);
+    });
+  }
+
+  const result: string[] = [];
+  let cursor = new Date(base);
+
+  for (const days of REVISION_INTERVALS) {
+    cursor.setDate(cursor.getDate() + days);
+    cursor = moveToNextBusinessDay(cursor);
+    result.push(toLocalDateStr(cursor));
+  }
+
+  return result;
+}
+
+export function createTopic(tema: string, materia: Subject, dataEstudo: string, skipWeekends = false): StudyTopic {
+  const revisoes = generateRevisionDates(dataEstudo, skipWeekends);
+  return syncLegacyFields({
     id: crypto.randomUUID(),
     tema,
     materia,
-    dataEstudo,
-    revisoes,
-    concluidas: [false, false, false, false, false, false],
+    studyDate: dataEstudo,
+    skipWeekendsRevisions: skipWeekends,
+    revisions: buildRevisionSteps(revisoes),
     rating: 0,
     notas: "",
     flashcards: [],
-  };
+    quizAttempts: 0,
+    quizLastScore: null,
+    quizErrors: [],
+  });
+}
+
+export function toggleTopicRevision(topic: StudyTopic, index: number): StudyTopic {
+  const revisions = topic.revisions.map((revision, i) => {
+    if (i !== index) return revision;
+    const nextCompleted = !revision.completed;
+    return {
+      ...revision,
+      completed: nextCompleted,
+      completedAt: nextCompleted ? new Date().toISOString() : null,
+    };
+  });
+  return syncLegacyFields({ ...topic, revisions });
+}
+
+export function rescheduleTopicRevision(topic: StudyTopic, index: number, nextDate: string): StudyTopic {
+  const revisions = topic.revisions.map((revision, i) =>
+    i === index
+      ? { ...revision, scheduledDate: nextDate, completed: false, completedAt: null }
+      : revision
+  );
+  return syncLegacyFields({ ...topic, revisions });
 }
 
 const STORAGE_KEY_TOPICS = "study-topics";
@@ -86,12 +207,7 @@ export function loadTopics(): StudyTopic[] {
     const raw = localStorage.getItem(STORAGE_KEY_TOPICS);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    // Migrate old data without notas/flashcards
-    return parsed.map((t: any) => ({
-      ...t,
-      notas: t.notas ?? "",
-      flashcards: t.flashcards ?? [],
-    }));
+    return parsed.map((t: any) => normalizeTopic(t));
   } catch {
     return getDefaultTopics();
   }
@@ -136,6 +252,8 @@ function getDefaultTopics(): StudyTopic[] {
 
 export interface StudySession {
   id: string;
+  topicId?: string | null;
+  subject?: Subject | null;
   start: string; // ISO timestamp
   end: string | null;
   durationMs: number;
@@ -146,7 +264,13 @@ const STORAGE_KEY_SESSIONS = "study-sessions";
 export function loadSessions(): StudySession[] {
   try {
     const raw = localStorage.getItem(STORAGE_KEY_SESSIONS);
-    return raw ? JSON.parse(raw) : [];
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return parsed.map((s: any) => ({
+      ...s,
+      topicId: s.topicId ?? null,
+      subject: s.subject ?? null,
+    }));
   } catch {
     return [];
   }
@@ -220,8 +344,8 @@ export function getTodayRevisions(topics: StudyTopic[]): { topic: StudyTopic; re
   const today = new Date().toISOString().split("T")[0];
   const results: { topic: StudyTopic; revisionIndex: number }[] = [];
   for (const topic of topics) {
-    topic.revisoes.forEach((date, i) => {
-      if (date === today && !topic.concluidas[i]) {
+    topic.revisions.forEach((revision, i) => {
+      if (revision.scheduledDate === today && !revision.completed) {
         results.push({ topic, revisionIndex: i });
       }
     });
@@ -233,9 +357,9 @@ export function getOverdueRevisions(topics: StudyTopic[]): { topic: StudyTopic; 
   const today = new Date().toISOString().split("T")[0];
   const results: { topic: StudyTopic; revisionIndex: number; date: string }[] = [];
   for (const topic of topics) {
-    topic.revisoes.forEach((date, i) => {
-      if (date && date < today && !topic.concluidas[i]) {
-        results.push({ topic, revisionIndex: i, date });
+    topic.revisions.forEach((revision, i) => {
+      if (revision.scheduledDate && revision.scheduledDate < today && !revision.completed) {
+        results.push({ topic, revisionIndex: i, date: revision.scheduledDate });
       }
     });
   }
@@ -250,9 +374,9 @@ export function getUpcomingRevisions(topics: StudyTopic[], days = 7): { topic: S
   const endStr = end.toISOString().split("T")[0];
   const results: { topic: StudyTopic; revisionIndex: number; date: string }[] = [];
   for (const topic of topics) {
-    topic.revisoes.forEach((date, i) => {
-      if (date && !topic.concluidas[i] && date > todayStr && date <= endStr) {
-        results.push({ topic, revisionIndex: i, date });
+    topic.revisions.forEach((revision, i) => {
+      if (revision.scheduledDate && !revision.completed && revision.scheduledDate > todayStr && revision.scheduledDate <= endStr) {
+        results.push({ topic, revisionIndex: i, date: revision.scheduledDate });
       }
     });
   }
@@ -274,13 +398,14 @@ export function getWeekRevisionSummary(topics: StudyTopic[]) {
   const byDay: Record<string, { total: number; done: number }> = {};
 
   for (const topic of topics) {
-    topic.revisoes.forEach((date, i) => {
+    topic.revisions.forEach((revision) => {
+      const date = revision.scheduledDate;
       if (date && date >= startStr && date <= endStr) {
         total++;
-        if (topic.concluidas[i]) done++;
+        if (revision.completed) done++;
         if (!byDay[date]) byDay[date] = { total: 0, done: 0 };
         byDay[date].total++;
-        if (topic.concluidas[i]) byDay[date].done++;
+        if (revision.completed) byDay[date].done++;
       }
     });
   }
@@ -290,8 +415,8 @@ export function getWeekRevisionSummary(topics: StudyTopic[]) {
 
 export function getStudyStats(topics: StudyTopic[]) {
   const total = topics.length;
-  const totalRevisoes = topics.reduce((sum, t) => sum + t.concluidas.filter(Boolean).length, 0);
-  const totalPossivel = total * 6;
+  const totalRevisoes = topics.reduce((sum, t) => sum + t.revisions.filter((r) => r.completed).length, 0);
+  const totalPossivel = topics.reduce((sum, t) => sum + t.revisions.length, 0);
   const materias = new Set(topics.map(t => t.materia)).size;
   const overdue = getOverdueRevisions(topics).length;
   return { total, totalRevisoes, totalPossivel, materias, percentual: totalPossivel > 0 ? Math.round((totalRevisoes / totalPossivel) * 100) : 0, overdue };

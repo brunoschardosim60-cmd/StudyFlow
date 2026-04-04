@@ -9,7 +9,8 @@ serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
 
   try {
-    const { tema, materia } = await req.json();
+    const { tema, materia, notas = "", quantidade = 8 } = await req.json();
+    const amount = Math.min(10, Math.max(3, Number(quantidade) || 8));
     const LOVABLE_API_KEY = Deno.env.get("LOVABLE_API_KEY");
     if (!LOVABLE_API_KEY) throw new Error("LOVABLE_API_KEY is not configured");
 
@@ -25,12 +26,14 @@ serve(async (req) => {
           {
             role: "system",
             content: `Você é um professor especialista que cria flashcards de estudo para vestibular e ENEM.
-Gere exatamente 8 flashcards sobre o tema dado. Cada flashcard deve ter uma pergunta (frente) e resposta concisa (verso).
+Gere exatamente ${amount} flashcards sobre o tema dado. Cada flashcard deve ter uma pergunta (frente) e resposta concisa (verso).
+Priorize as anotações do usuário quando elas existirem. Se estiverem vazias, use apenas tema e matéria.
 Responda usando a função fornecida.`
           },
           {
             role: "user",
-            content: `Crie 8 flashcards de estudo sobre "${tema}" na matéria "${materia}" para um estudante de vestibular/ENEM.`
+            content: `Crie ${amount} flashcards de estudo sobre "${tema}" na matéria "${materia}" para um estudante de vestibular/ENEM.
+Anotações do usuário: ${notas || "(vazio)"}`
           }
         ],
         tools: [

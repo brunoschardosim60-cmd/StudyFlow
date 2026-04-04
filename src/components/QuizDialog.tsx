@@ -16,9 +16,10 @@ interface QuizDialogProps {
   topic: StudyTopic | null;
   open: boolean;
   onClose: () => void;
+  onSaveResult: (payload: { topicId: string; score: number; total: number; wrongQuestions: string[] }) => void;
 }
 
-export function QuizDialog({ topic, open, onClose }: QuizDialogProps) {
+export function QuizDialog({ topic, open, onClose, onSaveResult }: QuizDialogProps) {
   const [questions, setQuestions] = useState<QuizQuestion[]>([]);
   const [loading, setLoading] = useState(false);
   const [currentQ, setCurrentQ] = useState(0);
@@ -26,6 +27,9 @@ export function QuizDialog({ topic, open, onClose }: QuizDialogProps) {
   const [score, setScore] = useState(0);
   const [finished, setFinished] = useState(false);
   const [error, setError] = useState("");
+  const [difficulty, setDifficulty] = useState<"facil" | "medio" | "dificil">("medio");
+  const [savedResult, setSavedResult] = useState(false);
+  const [wrongQuestions, setWrongQuestions] = useState<string[]>([]);
 
   const generateQuiz = async () => {
     if (!topic) return;
@@ -42,7 +46,16 @@ export function QuizDialog({ topic, open, onClose }: QuizDialogProps) {
       const timeoutId = setTimeout(() => controller.abort(), 15000);
 
       const { data, error: fnError } = await supabase.functions.invoke("generate-quiz", {
-        body: { tema: topic.tema, materia: topic.materia },
+        body: {
+          tema: topic.tema,
+          materia: topic.materia,
+          dificuldade: difficulty,
+          contexto: {
+            dominio: topic.rating,
+            errosRecentes: topic.quizErrors ?? [],
+            atrasadas: topic.revisions.filter((revision) => !revision.completed && revision.scheduledDate).length,
+          },
+        },
       });
 
       clearTimeout(timeoutId);
@@ -69,6 +82,8 @@ export function QuizDialog({ topic, open, onClose }: QuizDialogProps) {
     setSelectedAnswer(idx);
     if (idx === questions[currentQ].correta) {
       setScore((s) => s + 1);
+    } else {
+      setWrongQuestions((prev) => [...prev, questions[currentQ].pergunta]);
     }
   };
 
@@ -88,6 +103,19 @@ export function QuizDialog({ topic, open, onClose }: QuizDialogProps) {
     setScore(0);
     setFinished(false);
     setError("");
+    setSavedResult(false);
+    setWrongQuestions([]);
+  };
+
+  const saveQuizResult = () => {
+    if (!topic || savedResult || questions.length === 0) return;
+    onSaveResult({
+      topicId: topic.id,
+      score,
+      total: questions.length,
+      wrongQuestions: Array.from(new Set(wrongQuestions)).slice(0, 3),
+    });
+    setSavedResult(true);
   };
 
   if (!topic) return null;
@@ -110,6 +138,11 @@ export function QuizDialog({ topic, open, onClose }: QuizDialogProps) {
             <p className="text-sm text-muted-foreground">
               A IA vai gerar 5 questões sobre <strong>{topic.tema}</strong> ({topic.materia}) para testar seu conhecimento.
             </p>
+            <div className="flex items-center justify-center gap-2">
+              <Button variant={difficulty === "facil" ? "default" : "outline"} size="sm" onClick={() => setDifficulty("facil")}>Fácil</Button>
+              <Button variant={difficulty === "medio" ? "default" : "outline"} size="sm" onClick={() => setDifficulty("medio")}>Médio</Button>
+              <Button variant={difficulty === "dificil" ? "default" : "outline"} size="sm" onClick={() => setDifficulty("dificil")}>Difícil</Button>
+            </div>
             <Button onClick={generateQuiz} className="gap-2">
               <Brain className="w-4 h-4" /> Gerar Quiz com IA
             </Button>
@@ -197,6 +230,11 @@ export function QuizDialog({ topic, open, onClose }: QuizDialogProps) {
             <p className="text-sm text-muted-foreground">
               Você acertou {score} de {questions.length} questões
             </p>
+            <div>
+              <Button size="sm" variant="outline" onClick={saveQuizResult} disabled={savedResult}>
+                {savedResult ? "Resultado salvo" : "Salvar desempenho no tema"}
+              </Button>
+            </div>
             <div className="flex gap-2 justify-center">
               <Button onClick={generateQuiz} variant="outline" className="gap-1.5">
                 <Brain className="w-3.5 h-3.5" /> Novo quiz

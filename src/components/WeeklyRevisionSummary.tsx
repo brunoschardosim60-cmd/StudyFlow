@@ -1,6 +1,5 @@
 import { getWeekRevisionSummary, StudyTopic } from "@/lib/studyData";
 import { CalendarRange } from "lucide-react";
-import { motion } from "framer-motion";
 
 interface Props {
   topics: StudyTopic[];
@@ -23,26 +22,24 @@ export function WeeklyRevisionSummary({ topics }: Props) {
 
   return (
     <div className="glass-card rounded-xl p-5">
-      <div className="flex items-center gap-2 mb-4">
+      <div className="flex items-center gap-2 mb-4 flex-wrap">
         <CalendarRange className="w-5 h-5 text-secondary" />
         <h3 className="font-heading font-semibold text-lg">Revisão da semana</h3>
-        <span className="ml-auto text-xs text-muted-foreground">
+        <span className="sm:ml-auto text-xs text-muted-foreground">
           {done}/{total} concluídas
         </span>
       </div>
 
-      <div className="grid grid-cols-7 gap-2">
+      <div className="overflow-x-auto">
+        <div className="grid grid-cols-7 gap-2 min-w-[420px]">
         {days.map((date, i) => {
           const day = byDay[date] || { total: 0, done: 0 };
           const pct = day.total > 0 ? (day.done / day.total) * 100 : 0;
           const isToday = date === new Date().toISOString().split("T")[0];
 
           return (
-            <motion.div
+            <div
               key={date}
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: i * 0.05 }}
               className={`text-center p-2 rounded-lg ${isToday ? "ring-2 ring-primary/40 bg-primary/5" : "bg-muted/30"}`}
             >
               <p className={`text-xs font-medium mb-1 ${isToday ? "text-primary" : "text-muted-foreground"}`}>
@@ -57,9 +54,10 @@ export function WeeklyRevisionSummary({ topics }: Props) {
               <p className="text-[10px] text-muted-foreground">
                 {day.done}/{day.total}
               </p>
-            </motion.div>
+            </div>
           );
         })}
+        </div>
       </div>
     </div>
   );

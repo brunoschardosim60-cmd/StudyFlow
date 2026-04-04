@@ -22,6 +22,8 @@ export function TopicNotesDialog({ topic, open, onClose, onUpdateNotes, onUpdate
   const [newBack, setNewBack] = useState("");
   const [flippedCards, setFlippedCards] = useState<Set<string>>(new Set());
   const [generating, setGenerating] = useState(false);
+  const [mergeMode, setMergeMode] = useState<"merge" | "replace" | "dedupe">("dedupe");
+  const [generateCount, setGenerateCount] = useState<5 | 8>(5);
 
   if (!topic) return null;
 
@@ -50,7 +52,12 @@ export function TopicNotesDialog({ topic, open, onClose, onUpdateNotes, onUpdate
     setGenerating(true);
     try {
       const { data, error } = await supabase.functions.invoke("generate-flashcards", {
-        body: { tema: topic.tema, materia: topic.materia },
+        body: {
+          tema: topic.tema,
+          materia: topic.materia,
+          notas: topic.notas,
+          quantidade: generateCount,
+        },
       });
       if (error) throw error;
       const cards: Flashcard[] = (data.flashcards || []).map((c: any) => ({
@@ -58,7 +65,22 @@ export function TopicNotesDialog({ topic, open, onClose, onUpdateNotes, onUpdate
         frente: c.frente,
         verso: c.verso,
       }));
-      onUpdateFlashcards(topic.id, [...topic.flashcards, ...cards]);
+
+      let nextCards: Flashcard[] = [];
+      if (mergeMode === "replace") {
+        nextCards = cards;
+      } else if (mergeMode === "merge") {
+        nextCards = [...topic.flashcards, ...cards];
+      } else {
+        const map = new Map<string, Flashcard>();
+        [...topic.flashcards, ...cards].forEach((card) => {
+          const key = `${card.frente.trim().toLowerCase()}::${card.verso.trim().toLowerCase()}`;
+          if (!map.has(key)) map.set(key, card);
+        });
+        nextCards = Array.from(map.values());
+      }
+
+      onUpdateFlashcards(topic.id, nextCards);
       toast.success(`${cards.length} flashcards gerados com IA!`);
     } catch (e) {
       console.error(e);
@@ -122,6 +144,15 @@ export function TopicNotesDialog({ topic, open, onClose, onUpdateNotes, onUpdate
               <Button onClick={addFlashcard} size="sm" className="gap-1.5">
                 <Plus className="w-3.5 h-3.5" /> Adicionar card
               </Button>
+              <div className="flex items-center gap-1 rounded-md border px-1 py-1">
+                <Button size="sm" variant={generateCount === 5 ? "default" : "ghost"} onClick={() => setGenerateCount(5)}>5</Button>
+                <Button size="sm" variant={generateCount === 8 ? "default" : "ghost"} onClick={() => setGenerateCount(8)}>8</Button>
+              </div>
+              <div className="flex items-center gap-1 rounded-md border px-1 py-1">
+                <Button size="sm" variant={mergeMode === "dedupe" ? "default" : "ghost"} onClick={() => setMergeMode("dedupe")}>Sem duplicar</Button>
+                <Button size="sm" variant={mergeMode === "merge" ? "default" : "ghost"} onClick={() => setMergeMode("merge")}>Mesclar</Button>
+                <Button size="sm" variant={mergeMode === "replace" ? "default" : "ghost"} onClick={() => setMergeMode("replace")}>Substituir</Button>
+              </div>
               <Button onClick={generateFlashcards} size="sm" variant="outline" disabled={generating} className="gap-1.5">
                 {generating ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
                 Gerar com IA
