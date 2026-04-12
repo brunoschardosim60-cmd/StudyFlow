@@ -1,0 +1,350 @@
+import { useEffect, useMemo, useState } from "react";
+import { useTheme } from "next-themes";
+import {
+  Pause,
+  Play,
+  X,
+  Square,
+  RotateCcw,
+  Volume2,
+  VolumeX,
+  Minimize2,
+  Maximize2,
+  Sun,
+  Moon,
+  CircleDot,
+} from "lucide-react";
+import { getFocusMessage } from "@/lib/focusMessages";
+import type { FocusSoundType } from "@/lib/focusSounds";
+
+type FocusViewMode = "full" | "minimal";
+
+interface FocusModeOverlayProps {
+  isOpen: boolean;
+  onClose: () => void;
+  formattedTime: string;
+  elapsed: number;
+  topicName?: string;
+  subjectName?: string;
+  running: boolean;
+  onPause: () => void;
+  onResume: () => void;
+  onStop: () => void;
+  onReset: () => void;
+  selectedSound: FocusSoundType;
+  setSelectedSound: (sound: FocusSoundType) => void;
+  volume: number;
+  setVolume: (volume: number) => void;
+}
+
+const soundLabels: Record<FocusSoundType, string> = {
+  none: "Sem som",
+  rain: "Chuva",
+  cafe: "Cafe",
+  nature: "Natureza",
+};
+
+export function FocusModeOverlay({
+  isOpen,
+  onClose,
+  formattedTime,
+  elapsed,
+  topicName,
+  subjectName,
+  running,
+  onPause,
+  onResume,
+  onStop,
+  onReset,
+  selectedSound,
+  setSelectedSound,
+  volume,
+  setVolume,
+}: FocusModeOverlayProps) {
+  const [viewMode, setViewMode] = useState<FocusViewMode>("full");
+  const [showMinimalControls, setShowMinimalControls] = useState(true);
+  const { theme, setTheme } = useTheme();
+
+  const message = useMemo(() => getFocusMessage(elapsed), [elapsed]);
+  const ThemeIcon = theme === "light" ? Sun : theme === "dark" ? Moon : CircleDot;
+
+  useEffect(() => {
+    if (!isOpen) {
+      setViewMode("full");
+      setShowMinimalControls(true);
+      return;
+    }
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      const isEditable =
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement ||
+        target?.isContentEditable;
+
+      if (event.key === "Escape") {
+        onClose();
+      }
+
+      if (event.code === "Space" && !isEditable) {
+        event.preventDefault();
+        if (running) onPause();
+        else onResume();
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isOpen, onClose, onPause, onResume, running]);
+
+  useEffect(() => {
+    if (!isOpen || viewMode !== "minimal" || !showMinimalControls) return;
+
+    const timeout = window.setTimeout(() => {
+      setShowMinimalControls(false);
+    }, 3000);
+
+    return () => window.clearTimeout(timeout);
+  }, [isOpen, viewMode, showMinimalControls]);
+
+  if (!isOpen) return null;
+
+  const cycleTheme = () => {
+    if (theme === "light") setTheme("dark");
+    else if (theme === "dark") setTheme("black");
+    else setTheme("light");
+  };
+
+  const toggleViewMode = () => {
+    setViewMode((prev) => (prev === "full" ? "minimal" : "full"));
+    setShowMinimalControls(true);
+  };
+
+  const revealMinimalControls = () => {
+    if (viewMode === "minimal") {
+      setShowMinimalControls(true);
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 overflow-hidden bg-background/80 backdrop-blur-2xl"
+      onMouseMove={revealMinimalControls}
+      onClick={revealMinimalControls}
+    >
+      <div className="absolute inset-0 bg-[radial-gradient(circle_at_top,_rgba(255,255,255,0.08),_transparent_35%)]" />
+      <div className="absolute inset-0 bg-[radial-gradient(circle_at_bottom,_rgba(255,255,255,0.04),_transparent_30%)]" />
+      <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,_rgba(255,255,255,0.04),_transparent_65%)]" />
+
+      {viewMode === "minimal" ? (
+        <div className="relative flex min-h-screen items-center justify-center p-6">
+          <div className="text-center select-none">
+            {topicName ? (
+              <p className="mb-6 text-sm uppercase tracking-[0.2em] text-muted-foreground">{topicName}</p>
+            ) : null}
+            <div className="text-7xl font-bold tracking-tight sm:text-8xl md:text-9xl">{formattedTime}</div>
+          </div>
+
+          {showMinimalControls ? (
+            <>
+              <div className="absolute left-4 right-4 top-4 flex items-center justify-between gap-3">
+                <div className="rounded-xl border border-white/10 bg-card/70 px-3 py-2 text-xs text-muted-foreground backdrop-blur-md">
+                  Zen
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={cycleTheme}
+                    className="rounded-xl border bg-card/70 p-2 text-muted-foreground transition hover:text-foreground"
+                    aria-label="Trocar tema"
+                  >
+                    <ThemeIcon className="h-4 w-4" />
+                  </button>
+                  <button
+                    onClick={toggleViewMode}
+                    className="rounded-xl border bg-card/70 p-2 text-muted-foreground transition hover:text-foreground"
+                    aria-label="Voltar para focus"
+                  >
+                    <Maximize2 className="h-4 w-4" />
+                  </button>
+                  <button
+                    onClick={onClose}
+                    className="rounded-xl border bg-card/70 p-2 text-muted-foreground transition hover:text-foreground"
+                    aria-label="Fechar modo foco"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="absolute bottom-6 left-1/2 flex -translate-x-1/2 items-center gap-3 rounded-2xl border border-white/10 bg-card/75 px-4 py-3 backdrop-blur-md">
+                {running ? (
+                  <button
+                    onClick={onPause}
+                    className="inline-flex items-center gap-2 rounded-xl bg-primary px-4 py-2 text-primary-foreground"
+                  >
+                    <Pause className="h-4 w-4" />
+                    Pausar
+                  </button>
+                ) : (
+                  <button
+                    onClick={onResume}
+                    className="inline-flex items-center gap-2 rounded-xl bg-primary px-4 py-2 text-primary-foreground"
+                  >
+                    <Play className="h-4 w-4" />
+                    Continuar
+                  </button>
+                )}
+
+                <button onClick={onReset} className="inline-flex items-center gap-2 rounded-xl border px-4 py-2">
+                  <RotateCcw className="h-4 w-4" />
+                  Zerar
+                </button>
+
+                <button onClick={onStop} className="inline-flex items-center gap-2 rounded-xl border px-4 py-2">
+                  <Square className="h-4 w-4" />
+                  Encerrar
+                </button>
+              </div>
+            </>
+          ) : null}
+        </div>
+      ) : (
+        <div className="relative flex min-h-screen items-center justify-center p-4 md:p-6">
+          <div className="w-full max-w-4xl rounded-[2rem] border border-white/10 bg-card/70 p-6 text-center shadow-2xl backdrop-blur-2xl md:p-10">
+            <div className="flex items-start justify-between gap-4">
+              <div className="space-y-2 text-left">
+                <p className="text-xs uppercase tracking-[0.25em] text-muted-foreground md:text-sm">
+                  {subjectName || "Focus"}
+                </p>
+                <h2 className="text-2xl font-semibold leading-tight md:text-3xl">
+                  {topicName || "Sessao de estudo"}
+                </h2>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={cycleTheme}
+                  className="rounded-xl border bg-background/60 p-2 text-muted-foreground transition hover:bg-background hover:text-foreground"
+                  aria-label="Trocar tema"
+                >
+                  <ThemeIcon className="h-5 w-5" />
+                </button>
+
+                <button
+                  onClick={toggleViewMode}
+                  className="rounded-xl border bg-background/60 p-2 text-muted-foreground transition hover:bg-background hover:text-foreground"
+                  aria-label="Trocar para zen"
+                >
+                  <Minimize2 className="h-5 w-5" />
+                </button>
+
+                <button
+                  onClick={onClose}
+                  className="rounded-xl border bg-background/60 p-2 text-muted-foreground transition hover:bg-background hover:text-foreground"
+                  aria-label="Fechar modo foco"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+            </div>
+
+            <div className="mt-8 grid gap-6 lg:grid-cols-[1fr_320px]">
+              <div className="flex min-h-[420px] flex-col items-center justify-center text-center">
+                <div className="text-6xl font-bold tracking-tight sm:text-7xl md:text-8xl">{formattedTime}</div>
+                <div className="mt-6 max-w-2xl rounded-2xl border border-white/10 bg-background/40 px-5 py-4">
+                  <p className="text-sm text-muted-foreground md:text-lg">{message}</p>
+                </div>
+              </div>
+
+              <div className="space-y-4 rounded-[1.75rem] border border-white/10 bg-background/45 p-5 text-left">
+                <div className="rounded-2xl border border-white/10 bg-card/70 p-4">
+                  <p className="text-xs uppercase tracking-[0.18em] text-muted-foreground">Controles</p>
+                  <div className="mt-4 grid gap-3">
+                    {running ? (
+                      <button
+                        onClick={onPause}
+                        className="inline-flex items-center justify-center gap-2 rounded-xl bg-primary px-4 py-3 text-primary-foreground"
+                      >
+                        <Pause className="h-4 w-4" />
+                        Pausar
+                      </button>
+                    ) : (
+                      <button
+                        onClick={onResume}
+                        className="inline-flex items-center justify-center gap-2 rounded-xl bg-primary px-4 py-3 text-primary-foreground"
+                      >
+                        <Play className="h-4 w-4" />
+                        Continuar
+                      </button>
+                    )}
+
+                    <button
+                      onClick={onReset}
+                      className="inline-flex items-center justify-center gap-2 rounded-xl border px-4 py-3"
+                    >
+                      <RotateCcw className="h-4 w-4" />
+                      Zerar
+                    </button>
+
+                    <button
+                      onClick={onStop}
+                      className="inline-flex items-center justify-center gap-2 rounded-xl border px-4 py-3"
+                    >
+                      <Square className="h-4 w-4" />
+                      Encerrar sessao
+                    </button>
+                  </div>
+                </div>
+
+                <div className="rounded-2xl border border-white/10 bg-card/70 p-4">
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <p className="text-xs uppercase tracking-[0.18em] text-muted-foreground">Som de foco</p>
+                      <p className="mt-1 text-sm font-medium">{soundLabels[selectedSound]}</p>
+                    </div>
+                    {selectedSound === "none" || volume === 0 ? (
+                      <VolumeX className="h-4 w-4 text-muted-foreground" />
+                    ) : (
+                      <Volume2 className="h-4 w-4 text-muted-foreground" />
+                    )}
+                  </div>
+
+                  <div className="mt-4 grid grid-cols-2 gap-2">
+                    {(Object.keys(soundLabels) as FocusSoundType[]).map((sound) => (
+                      <button
+                        key={sound}
+                        onClick={() => setSelectedSound(sound)}
+                        className={`rounded-xl border px-3 py-2 text-sm transition ${
+                          selectedSound === sound ? "border-primary bg-primary/10 text-foreground" : "text-muted-foreground"
+                        }`}
+                      >
+                        {soundLabels[sound]}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="mt-4">
+                    <label className="mb-2 block text-xs uppercase tracking-[0.18em] text-muted-foreground">
+                      Volume
+                    </label>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={1}
+                      value={volume}
+                      onChange={(event) => setVolume(Number(event.target.value))}
+                      className="w-full"
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

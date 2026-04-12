@@ -44,6 +44,18 @@ export function RevisionTable({ topics, onToggleRevision, onRatingChange, onDele
             </tr>
           </thead>
           <tbody>
+            {topics.length === 0 && (
+              <tr>
+                <td colSpan={11} className="p-8 text-center">
+                  <div className="mx-auto max-w-md space-y-2">
+                    <p className="font-heading text-lg font-semibold">Seu cronograma ainda está vazio</p>
+                    <p className="text-sm text-muted-foreground">
+                      Adicione o primeiro tema acima para começar a montar revisões, anotações, quiz e sessões de estudo sem dados de exemplo misturados ao seu progresso real.
+                    </p>
+                  </div>
+                </td>
+              </tr>
+            )}
             {topics.map((topic) => (
               <tr
                 key={topic.id}

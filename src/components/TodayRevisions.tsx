@@ -44,7 +44,7 @@ export function TodayRevisions({ revisions, onComplete }: TodayRevisionsProps) {
           return (
           <div
             key={`${topic.id}-${revisionIndex}`}
-            className="flex items-center gap-3 p-3 rounded-lg bg-muted/50 hover:bg-muted transition-colors"
+            className="flex flex-wrap sm:flex-nowrap items-center gap-3 p-3 rounded-lg bg-muted/50 hover:bg-muted transition-colors"
           >
             <button
               onClick={() => onComplete(topic.id, revisionIndex)}
@@ -58,7 +58,9 @@ export function TodayRevisions({ revisions, onComplete }: TodayRevisionsProps) {
                 <p className="text-xs text-destructive">{overdueCount} atrasada{overdueCount > 1 ? "s" : ""} neste tema</p>
               )}
             </div>
-            <SubjectBadge subject={topic.materia} />
+            <div className="ml-auto sm:ml-0">
+              <SubjectBadge subject={topic.materia} />
+            </div>
           </div>
           );
         })}

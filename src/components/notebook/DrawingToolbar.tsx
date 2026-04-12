@@ -1,5 +1,5 @@
 import {
-  Pencil, Eraser, Trash2, StickyNote, Undo2,
+  Pencil, Eraser, Trash2, StickyNote, Undo2, BrainCircuit,
 } from "lucide-react";
 
 const PEN_COLORS = ["#000000", "#ef4444", "#3b82f6", "#22c55e", "#f59e0b", "#8b5cf6"];
@@ -17,6 +17,10 @@ interface DrawingToolbarProps {
   onUndo: () => void;
   onAddSticky: (color: string) => void;
   mathStatus: "idle" | "processing" | "resolved";
+  autoSolveEnabled: boolean;
+  onToggleAutoSolve: (enabled: boolean) => void;
+  onSolveNow: () => void;
+  solvingMath: boolean;
 }
 
 export function DrawingToolbar({
@@ -30,6 +34,10 @@ export function DrawingToolbar({
   onUndo,
   onAddSticky,
   mathStatus,
+  autoSolveEnabled,
+  onToggleAutoSolve,
+  onSolveNow,
+  solvingMath,
 }: DrawingToolbarProps) {
   const statusStyles: Record<DrawingToolbarProps["mathStatus"], string> = {
     idle: "bg-muted-foreground/40",
@@ -44,7 +52,7 @@ export function DrawingToolbar({
   };
 
   return (
-    <div className="flex flex-wrap items-center gap-1 border-b border-border px-3 py-1.5 bg-card/50">
+    <div className="flex items-center gap-1 border-b border-border px-3 py-1.5 bg-card/50 overflow-x-auto whitespace-nowrap">
       {/* Tools */}
       <ToolBtn active={tool === "pen"} onClick={() => onToolChange("pen")} title="Caneta">
         <Pencil className="w-4 h-4" />
@@ -108,6 +116,30 @@ export function DrawingToolbar({
         <span className={`h-2.5 w-2.5 rounded-full ${statusStyles[mathStatus]}`} />
         <span className="text-[11px] text-muted-foreground hidden sm:inline">IA</span>
       </span>
+
+      <button
+        type="button"
+        onClick={() => onToggleAutoSolve(!autoSolveEnabled)}
+        className={`inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${
+          autoSolveEnabled
+            ? "bg-primary/15 text-primary"
+            : "bg-muted text-muted-foreground"
+        }`}
+        title="Ativar/desativar auto-solver"
+      >
+        Auto-solver {autoSolveEnabled ? "ON" : "OFF"}
+      </button>
+
+      <button
+        type="button"
+        onClick={onSolveNow}
+        disabled={solvingMath}
+        className="inline-flex items-center gap-1.5 rounded-md border border-border px-2 py-1 text-[11px] font-medium text-foreground hover:bg-muted disabled:cursor-not-allowed disabled:opacity-60"
+        title="Resolver agora"
+      >
+        {solvingMath ? <span className="h-3 w-3 rounded-full border-2 border-primary border-r-transparent animate-spin" /> : <BrainCircuit className="w-3.5 h-3.5" />}
+        Resolver agora
+      </button>
 
       <div className="w-px h-5 bg-border mx-1" />
 

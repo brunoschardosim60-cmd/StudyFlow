@@ -3,6 +3,7 @@ import { Clock, ChevronLeft, ChevronRight } from "lucide-react";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell } from "recharts";
 import { Button } from "@/components/ui/button";
 import { StudySession } from "@/lib/studyData";
+import { loadNumberStorage } from "@/lib/storage";
 
 const DAY_LABELS = ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"];
 
@@ -51,8 +52,7 @@ interface StudyHoursCardsProps {
 export function StudyHoursCards({ todayHours, weekHours, monthHours, sessions }: StudyHoursCardsProps) {
   const [weekOffset, setWeekOffset] = useState(() => {
     if (typeof window === "undefined") return 0;
-    const savedOffset = Number(window.localStorage.getItem("studyflow.weekOffset"));
-    return Number.isFinite(savedOffset) ? savedOffset : 0;
+    return loadNumberStorage("studyflow.weekOffset") ?? 0;
   });
 
   useEffect(() => {
@@ -82,10 +82,10 @@ export function StudyHoursCards({ todayHours, weekHours, monthHours, sessions }:
     <div className="glass-card rounded-xl p-4 space-y-3">
       <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
         <Clock className="w-5 h-5 text-accent" />
-        <span className="text-sm font-heading font-semibold text-muted-foreground">Horas de estudo</span>
-        <div className="flex gap-3 sm:gap-4 ml-0 sm:ml-auto w-full sm:w-auto justify-between sm:justify-start">
+        <span className="text-sm font-heading font-semibold text-muted-foreground">Tempo estudado</span>
+        <div className="grid grid-cols-3 gap-2 sm:flex sm:gap-4 ml-0 sm:ml-auto w-full sm:w-auto">
           {summaryItems.map((item) => (
-            <div key={item.label} className="text-center min-w-[64px]">
+            <div key={item.label} className="text-center min-w-0 sm:min-w-[64px]">
               <p className="text-lg font-heading font-bold">{item.value}</p>
               <p className="text-xs text-muted-foreground">{item.label}</p>
             </div>
@@ -132,7 +132,7 @@ export function StudyHoursCards({ todayHours, weekHours, monthHours, sessions }:
               allowDecimals={false}
             />
             <Tooltip
-              formatter={(value: number) => [`${value}h`, "Estudo"]}
+              formatter={(value: number) => [`${value}h`, "Tempo estudado"]}
               contentStyle={{
                 background: "hsl(var(--card))",
                 border: "1px solid hsl(var(--border))",

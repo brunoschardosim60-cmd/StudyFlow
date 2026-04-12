@@ -66,7 +66,7 @@ export function EditorToolbar({ editor, userId, notebookId, darkMode, onToggleDa
   );
 
   return (
-    <div className="flex flex-wrap items-center gap-0.5 border-b border-border px-3 py-1.5 bg-card/50">
+    <div className="flex items-center gap-0.5 border-b border-border px-3 py-1.5 bg-card/50 overflow-x-auto whitespace-nowrap">
       <ToolBtn active={editor.isActive("bold")} onClick={() => editor.chain().focus().toggleBold().run()} title="Negrito">
         <Bold className="w-4 h-4" />
       </ToolBtn>

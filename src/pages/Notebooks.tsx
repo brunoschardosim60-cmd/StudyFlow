@@ -97,9 +97,9 @@ export default function Notebooks() {
 
   return (
     <div className="min-h-screen bg-background">
-      <div className="container max-w-5xl mx-auto px-3 sm:px-4 py-6 sm:py-8 space-y-5 sm:space-y-6">
+      <div className="container max-w-5xl mx-auto px-2 sm:px-4 py-5 sm:py-8 space-y-5 sm:space-y-6">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-center gap-2 sm:gap-3">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <Button
               variant="outline"
               size="icon"
@@ -111,7 +111,7 @@ export default function Notebooks() {
               <ArrowLeft className="w-4 h-4" />
             </Button>
             <BookOpen className="w-5 h-5 sm:w-6 sm:h-6 text-primary" />
-            <h1 className="font-heading text-xl sm:text-2xl font-bold">Meus Cadernos</h1>
+            <h1 className="font-heading text-xl sm:text-2xl font-bold truncate">Meus Cadernos</h1>
           </div>
           <Button onClick={() => setShowNew(true)} className="gap-1.5 w-full sm:w-auto">
             <Plus className="w-4 h-4" /> Novo Caderno
@@ -156,8 +156,8 @@ export default function Notebooks() {
                 </div>
               </div>
               <div className="flex gap-2 ml-auto w-full sm:w-auto">
-                <Button variant="ghost" size="sm" onClick={() => setShowNew(false)}>Cancelar</Button>
-                <Button size="sm" onClick={createNotebook} disabled={creating}>
+                <Button variant="ghost" size="sm" className="flex-1 sm:flex-none" onClick={() => setShowNew(false)}>Cancelar</Button>
+                <Button size="sm" className="flex-1 sm:flex-none" onClick={createNotebook} disabled={creating}>
                   {creating && <Loader2 className="w-3.5 h-3.5 mr-1 animate-spin" />}
                   Criar
                 </Button>
@@ -175,7 +175,7 @@ export default function Notebooks() {
             </Button>
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-3 md:grid-cols-4 gap-3 sm:gap-4">
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 sm:gap-4">
             {notebooks.map((nb) => (
               <div
                 key={nb.id}

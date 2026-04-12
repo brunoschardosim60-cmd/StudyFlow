@@ -4,6 +4,10 @@ import { Loader2 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 
+function getErrorMessage(error: unknown, fallback: string) {
+  return error instanceof Error ? error.message : fallback;
+}
+
 export default function AuthCallback() {
   const navigate = useNavigate();
 
@@ -21,8 +25,8 @@ export default function AuthCallback() {
         }
 
         navigate(session ? "/" : "/auth", { replace: true });
-      } catch (err: any) {
-        toast.error(err?.message || "Erro ao finalizar login com Google");
+      } catch (error: unknown) {
+        toast.error(getErrorMessage(error, "Erro ao finalizar login com Google"));
         navigate("/auth", { replace: true });
       }
     };

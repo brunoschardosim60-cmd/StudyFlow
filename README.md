@@ -133,8 +133,24 @@ As funções de IA devem ter limites e monitoramento em produção:
 ### Sprint 3
 
 - [x] Conectar Notebook ao fluxo de revisão
-- [ ] Versionar storage para migrações futuras (`study-*-v2`)
-- [ ] Persistência em banco por usuário (tópicos/sessões/agenda)
+- [x] Versionar storage para migrações futuras (`study-*-v2`)
+- [x] Persistência em banco por usuário (tópicos/sessões/agenda)
+
+## Supabase
+
+Além das tabelas de auth e cadernos, o projeto agora inclui sincronização real do estudo em tabelas próprias:
+
+- `supabase/migrations/20260404110000_add_study_sync_tables.sql`
+
+Essa migration cria:
+
+- `study_topics`
+- `weekly_slots`
+- `study_sessions`
+
+Depois de aplicar as migrations no projeto Supabase, a dashboard e a criação de tópicos a partir do caderno passam a sincronizar `tópicos`, `agenda semanal` e `sessões` por conta autenticada, com localStorage atuando apenas como cache/offline.
+
+Na primeira sincronização autenticada, o app faz merge inicial entre cache local e dados remotos. Se necessário, o usuário ainda pode acionar `Restaurar meus dados` para reenviar o cache local para a conta.
 
 ## Observações
 

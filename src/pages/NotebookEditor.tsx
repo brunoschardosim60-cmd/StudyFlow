@@ -1,10 +1,18 @@
-import { useState, useEffect, useRef, useCallback } from "react";
+﻿import { useState, useEffect, useRef, useCallback } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import {
   ArrowLeft, Plus, Trash2, ChevronLeft, ChevronRight, Loader2, Pencil, Type, Maximize2, Minimize2,
   Brain, Sparkles, BookPlus, CheckCircle2, XCircle,
@@ -21,8 +29,11 @@ import {
 } from "@/components/notebook/DrawingCanvas";
 import { DrawingToolbar } from "@/components/notebook/DrawingToolbar";
 import { StickyNote, type StickyNoteData } from "@/components/notebook/StickyNote";
-import { ALL_SUBJECTS, createTopic, loadTopics, saveTopics, type Flashcard, type Subject } from "@/lib/studyData";
+import { ALL_SUBJECTS, createTopic, loadTopics, type Flashcard, type Subject } from "@/lib/studyData";
+import { saveTopicsForUser } from "@/lib/studyStateStore";
 import { toLocalDateStr } from "@/lib/dateUtils";
+import { loadJsonStorage, loadStringStorage } from "@/lib/storage";
+import { getNotebookAIActivities, recordAIActivity, type AIActivityItem } from "@/lib/aiActivityStore";
 
 interface NotebookPage {
   id: string;
@@ -30,7 +41,7 @@ interface NotebookPage {
   user_id: string;
   page_number: number;
   content: string;
-  drawing_data: any;
+  drawing_data: DrawingState | null;
 }
 
 interface Notebook {
@@ -52,6 +63,11 @@ interface NotebookStudyLink {
   topicTitle: string;
 }
 
+interface NotebookPageMeta {
+  pinned: boolean;
+  tags: string[];
+}
+
 interface NotebookQuizQuestion {
   pergunta: string;
   alternativas: string[];
@@ -59,11 +75,42 @@ interface NotebookQuizQuestion {
   explicacao: string;
 }
 
+interface NotebookMathSolution {
+  expression?: string;
+  result?: string;
+  x_percent?: number;
+  y_percent?: number;
+  stroke_height?: number;
+  is_correction?: boolean;
+  user_answer?: boolean;
+  steps?: string[];
+  confidence?: number;
+}
+
+interface SolveMathResponse {
+  solutions?: NotebookMathSolution[];
+}
+
+interface GenerateFlashcardsResponse {
+  resumo?: string;
+  flashcards?: Array<{
+    frente: string;
+    verso: string;
+  }>;
+}
+
+interface GenerateQuizResponse {
+  questions?: NotebookQuizQuestion[];
+}
+
 const emptyDrawing: DrawingState = { strokes: [], stickyNotes: [], mathSuggestions: [] };
 const SUGGESTION_FADE_MS = 10_000;
 const STATUS_RESOLVED_MS = 1500;
 const SOLVE_COOLDOWN_MS = 2500;
 const NOTEBOOK_LINKS_STORAGE_KEY = "studyflow.notebook.page-links";
+const NOTEBOOK_AUTOSOLVE_STORAGE_KEY = "studyflow.notebook.auto-solver";
+const NOTEBOOK_META_STORAGE_KEY = "studyflow.notebook.page-meta";
+const NOTEBOOK_SUMMARIES_STORAGE_KEY = "studyflow.notebook.page-summaries";
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
@@ -159,10 +206,20 @@ export default function NotebookEditor() {
   const [drawTool, setDrawTool] = useState<"pen" | "eraser">("pen");
   const [penColor, setPenColor] = useState("#000000");
   const [penWidth, setPenWidth] = useState(2);
+  const [autoSolveEnabled, setAutoSolveEnabled] = useState(() => {
+    const stored = loadStringStorage(NOTEBOOK_AUTOSOLVE_STORAGE_KEY);
+    return stored == null ? true : stored === "1";
+  });
   const [solvingMath, setSolvingMath] = useState(false);
   const [mathStatus, setMathStatus] = useState<"idle" | "processing" | "resolved">("idle");
+  const [lastMathSuggestion, setLastMathSuggestion] = useState<MathSuggestion | null>(null);
   const [selectedSubject, setSelectedSubject] = useState<Subject>("Matemática");
   const [pageLinks, setPageLinks] = useState<Record<string, NotebookStudyLink>>({});
+  const [pageMeta, setPageMeta] = useState<Record<string, NotebookPageMeta>>({});
+  const [searchQuery, setSearchQuery] = useState("");
+  const [tagInput, setTagInput] = useState("");
+  const [pageSummaries, setPageSummaries] = useState<Record<string, string>>({});
+  const [aiActivities, setAiActivities] = useState<AIActivityItem[]>([]);
   const [generatingStudy, setGeneratingStudy] = useState<"none" | "flashcards" | "quiz">("none");
   const [quizDifficulty, setQuizDifficulty] = useState<"facil" | "medio" | "dificil">("medio");
   const [quizDialogOpen, setQuizDialogOpen] = useState(false);
@@ -171,11 +228,13 @@ export default function NotebookEditor() {
   const [quizSelected, setQuizSelected] = useState<number | null>(null);
   const [quizScore, setQuizScore] = useState(0);
   const [quizFinished, setQuizFinished] = useState(false);
+  const [quizWrongQuestions, setQuizWrongQuestions] = useState<string[]>([]);
+  const [quizResultSaved, setQuizResultSaved] = useState(false);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const solveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const statusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const solveCacheRef = useRef<Map<string, any[]>>(new Map());
-  const previousResultsRef = useRef<any[]>([]);
+  const solveCacheRef = useRef<Map<string, NotebookMathSolution[]>>(new Map());
+  const previousResultsRef = useRef<NotebookMathSolution[]>([]);
   const lastSolvedHashRef = useRef<string | null>(null);
   const lastSolveAtRef = useRef(0);
   const solvingMathRef = useRef(false);
@@ -183,17 +242,24 @@ export default function NotebookEditor() {
   const canvasRef = useRef<DrawingCanvasRef>(null);
 
   useEffect(() => {
-    if (user && id) loadData();
-  }, [user, id]);
+    const savedLinks = loadJsonStorage<Record<string, NotebookStudyLink>>(NOTEBOOK_LINKS_STORAGE_KEY);
+    setPageLinks(savedLinks ?? {});
+  }, []);
 
   useEffect(() => {
-    try {
-      const raw = localStorage.getItem(NOTEBOOK_LINKS_STORAGE_KEY);
-      if (raw) setPageLinks(JSON.parse(raw));
-    } catch {
-      setPageLinks({});
-    }
+    const savedMeta = loadJsonStorage<Record<string, NotebookPageMeta>>(NOTEBOOK_META_STORAGE_KEY);
+    setPageMeta(savedMeta ?? {});
   }, []);
+
+  useEffect(() => {
+    const savedSummaries = loadJsonStorage<Record<string, string>>(NOTEBOOK_SUMMARIES_STORAGE_KEY);
+    setPageSummaries(savedSummaries ?? {});
+  }, []);
+
+  useEffect(() => {
+    if (!id || !page?.id) return;
+    setAiActivities(getNotebookAIActivities(id, page.id));
+  }, [id, page?.id]);
 
   useEffect(() => {
     return () => {
@@ -203,11 +269,25 @@ export default function NotebookEditor() {
     };
   }, []);
 
-  const loadData = async () => {
+  useEffect(() => {
+    localStorage.setItem(NOTEBOOK_AUTOSOLVE_STORAGE_KEY, autoSolveEnabled ? "1" : "0");
+  }, [autoSolveEnabled]);
+
+  const loadData = useCallback(async () => {
+    if (!id) {
+      navigate("/notebooks");
+      return;
+    }
+
+    if (!user?.id) {
+      navigate("/auth");
+      return;
+    }
+
     try {
       const [nbRes, pagesRes] = await Promise.all([
-        supabase.from("notebooks").select("*").eq("id", id!).single(),
-        supabase.from("notebook_pages").select("*").eq("notebook_id", id!).order("page_number"),
+        supabase.from("notebooks").select("*").eq("id", id).single(),
+        supabase.from("notebook_pages").select("*").eq("notebook_id", id).order("page_number"),
       ]);
 
       if (nbRes.error || !nbRes.data) {
@@ -224,7 +304,7 @@ export default function NotebookEditor() {
       if (!pagesRes.data || pagesRes.data.length === 0) {
         const { data, error } = await supabase
           .from("notebook_pages")
-          .insert({ notebook_id: id!, user_id: user!.id, page_number: 1, content: "", drawing_data: emptyDrawing as any })
+          .insert({ notebook_id: id, user_id: user.id, page_number: 1, content: "", drawing_data: emptyDrawing })
           .select()
           .single();
         if (error || !data) {
@@ -243,7 +323,13 @@ export default function NotebookEditor() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [id, navigate, user]);
+
+  useEffect(() => {
+    if (user && id) {
+      void loadData();
+    }
+  }, [id, loadData, user]);
 
   // More aggressive math detection for immediate response to = or /
   const hasCompletedMathExpression = (strokes: Stroke[]) => {
@@ -266,6 +352,8 @@ export default function NotebookEditor() {
   const page = pages[currentPage];
   const pageKey = id && page ? `${id}:${page.id}` : "";
   const currentLink = pageKey ? pageLinks[pageKey] : undefined;
+  const currentSummary = pageKey ? pageSummaries[pageKey] : "";
+  const currentMeta = pageKey ? pageMeta[pageKey] ?? { pinned: false, tags: [] } : { pinned: false, tags: [] };
 
   const getDrawingState = (): DrawingState => {
     if (!page?.drawing_data) return emptyDrawing;
@@ -285,7 +373,7 @@ export default function NotebookEditor() {
     solvingMathRef.current = solvingMath;
   }, [solvingMath]);
 
-  const autoSave = useCallback((updates: Partial<{ content: string; drawing_data: any }>) => {
+  const autoSave = useCallback((updates: Partial<Pick<NotebookPage, "content" | "drawing_data">>) => {
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     saveTimerRef.current = setTimeout(async () => {
       if (!page) return;
@@ -319,12 +407,12 @@ export default function NotebookEditor() {
     autoSave({ content: html });
   };
 
-  const updateDrawingState = (newState: DrawingState) => {
+  const updateDrawingState = useCallback((newState: DrawingState) => {
     setPages((prev) =>
       prev.map((p, i) => (i === currentPage ? { ...p, drawing_data: newState } : p))
     );
     autoSave({ drawing_data: newState });
-  };
+  }, [autoSave, currentPage]);
 
   const removeSuggestionsNearStroke = useCallback((strokes: Stroke[], suggestions: MathSuggestion[]) => {
     if (!strokes.length || !suggestions.length) return suggestions;
@@ -382,18 +470,19 @@ export default function NotebookEditor() {
   const clearDrawing = () => {
     updateDrawingState({ ...drawingState, strokes: [], mathSuggestions: [] });
     previousResultsRef.current = [];
+    setLastMathSuggestion(null);
     canvasRef.current?.clearCanvas();
   };
 
-  const getSolveContext = (strokes: Stroke[]) => {
+  const getSolveContext = useCallback((strokes: Stroke[]) => {
     const penStrokes = strokes.filter((stroke) => stroke.tool === "pen");
     const metrics = canvasRef.current?.getCanvasSize();
     const canvasWidth = metrics?.width || 800;
     const canvasHeight = metrics?.height || 600;
     return { penStrokes, canvasWidth, canvasHeight };
-  };
+  }, []);
 
-  const passesPrefilter = (strokes: Stroke[]) => {
+  const passesPrefilter = useCallback((strokes: Stroke[]) => {
     const { penStrokes, canvasWidth } = getSolveContext(strokes);
     if (penStrokes.length < 2) return false;
 
@@ -411,7 +500,7 @@ export default function NotebookEditor() {
     const hasCompleted = hasCompletedMathExpression(penStrokes);
 
     return hasMathPattern || hasCompleted;
-  };
+  }, [getSolveContext]);
 
   const setResolvedStatus = () => {
     setMathStatus("resolved");
@@ -421,11 +510,11 @@ export default function NotebookEditor() {
     }, STATUS_RESOLVED_MS);
   };
 
-  const buildSuggestions = (solutions: any[], strokes: Stroke[]): MathSuggestion[] => {
+  const buildSuggestions = useCallback((solutions: NotebookMathSolution[], strokes: Stroke[]): MathSuggestion[] => {
     const now = Date.now();
     const { canvasWidth, canvasHeight } = getSolveContext(strokes);
 
-    return solutions.map((solution: any) => {
+    return solutions.map((solution) => {
       const strokeHeightPercent = Number(solution.stroke_height ?? 0);
       const strokeHeightPx = (strokeHeightPercent / 100) * canvasHeight;
       const fontSize = clamp(strokeHeightPx || canvasWidth * 0.035, 14, 44);
@@ -443,11 +532,15 @@ export default function NotebookEditor() {
         createdAt: now,
         expiresAt: now + SUGGESTION_FADE_MS,
         isError: isCorrection,
+        expression,
+        result: String(solution.result ?? ""),
+        steps: Array.isArray(solution.steps) ? solution.steps.map((step: unknown) => String(step)) : [],
+        confidence: Math.min(1, Math.max(0, Number(solution.confidence ?? 0.5))),
       };
     });
-  };
+  }, [getSolveContext]);
 
-  const applySolutions = (solutions: any[], strokes: Stroke[]) => {
+  const applySolutions = useCallback((solutions: NotebookMathSolution[], strokes: Stroke[]) => {
     if (!solutions.length) {
       setMathStatus("idle");
       return;
@@ -459,17 +552,20 @@ export default function NotebookEditor() {
       ...currentState,
       mathSuggestions: [...currentState.mathSuggestions, ...newSuggestions],
     });
+    setLastMathSuggestion(newSuggestions[newSuggestions.length - 1] ?? null);
     setResolvedStatus();
-  };
+  }, [buildSuggestions, updateDrawingState]);
 
-  const solveMath = async (strokes: Stroke[]) => {
+  const solveMath = useCallback(async (strokes: Stroke[]) => {
+    if (solvingMathRef.current) return;
+
     const imageData = canvasRef.current?.getImageData();
     if (!imageData) return;
 
     setSolvingMath(true);
     setMathStatus("processing");
     try {
-      const { data, error } = await supabase.functions.invoke("solve-math", {
+      const { data, error } = await supabase.functions.invoke<SolveMathResponse>("solve-math", {
         body: {
           imageBase64: imageData,
           previousResults: previousResultsRef.current,
@@ -484,8 +580,8 @@ export default function NotebookEditor() {
       } else {
         setMathStatus("idle");
       }
-    } catch (e) {
-      console.error("Math solve error:", e);
+    } catch (error) {
+      console.error("Math solve error:", error);
       const now = Date.now();
       const errorSuggestion: MathSuggestion = {
         id: crypto.randomUUID(),
@@ -497,19 +593,22 @@ export default function NotebookEditor() {
         createdAt: now,
         expiresAt: now + SUGGESTION_FADE_MS,
         isError: true,
+        confidence: 0,
       };
       const currentState = drawingStateRef.current;
       updateDrawingState({
         ...currentState,
         mathSuggestions: [...currentState.mathSuggestions, errorSuggestion],
       });
+      setLastMathSuggestion(errorSuggestion);
       setMathStatus("idle");
     } finally {
       setSolvingMath(false);
     }
-  };
+  }, [applySolutions, updateDrawingState]);
 
   const handleAutoSolve = useCallback((strokes: Stroke[]) => {
+    if (!autoSolveEnabled) return;
     if (solvingMathRef.current) return;
     if (!passesPrefilter(strokes)) return;
 
@@ -538,7 +637,100 @@ export default function NotebookEditor() {
         lastSolveAtRef.current = Date.now();
       }
     }, getAdaptiveDebounceMs(strokes));
-  }, [applySolutions, passesPrefilter]);
+  }, [applySolutions, autoSolveEnabled, passesPrefilter, solveMath]);
+
+  const handleManualSolveNow = useCallback(async () => {
+    if (!autoSolveEnabled) {
+      setMathStatus("idle");
+    }
+
+    const penStrokes = drawingState.strokes.filter((stroke) => stroke.tool === "pen");
+    if (penStrokes.length < 2) {
+      toast.info("Desenhe uma expressão antes de resolver.");
+      return;
+    }
+
+    await solveMath(drawingState.strokes);
+  }, [autoSolveEnabled, drawingState.strokes, solveMath]);
+
+  const confidenceLabel = (value: number | undefined) => {
+    const confidence = value ?? 0;
+    if (confidence >= 0.8) return { label: "Alta confiança", className: "text-secondary" };
+    if (confidence >= 0.55) return { label: "Confiança média", className: "text-amber-600" };
+    return { label: "Baixa confiança", className: "text-destructive" };
+  };
+
+  const handleSaveMathAsNote = () => {
+    if (!lastMathSuggestion || !lastMathSuggestion.result) return;
+    const parts = [
+      `Expressão: ${lastMathSuggestion.expression || "(não identificada)"}`,
+      `Resultado: ${lastMathSuggestion.result}`,
+    ];
+    if (lastMathSuggestion.steps?.length) {
+      parts.push(`Passos: ${lastMathSuggestion.steps.join(" -> ")}`);
+    }
+
+    const noteBlock = `<p><strong>Solver:</strong> ${parts.join(" | ")}</p>`;
+    handleContentChange(`${page?.content || ""}${noteBlock}`);
+    pushAIActivity({
+      type: "solver",
+      title: "Resultado do solver salvo nas notas",
+      detail: lastMathSuggestion.expression || lastMathSuggestion.result,
+      notebookId: id,
+      pageId: page?.id,
+      topicId: currentLink?.topicId ?? undefined,
+    });
+    toast.success("Resultado salvo como anotação da página.");
+  };
+
+  const handleSaveMathAsFlashcard = async () => {
+    if (!lastMathSuggestion?.result) return;
+    const { allTopics, topic } = await ensureLinkedTopic();
+    const expression = lastMathSuggestion.expression || "Expressão manuscrita";
+    const confidenceInfo = confidenceLabel(lastMathSuggestion.confidence).label.toLowerCase();
+    const card: Flashcard = {
+      id: crypto.randomUUID(),
+      frente: `Resolva: ${expression}`,
+      verso: `${lastMathSuggestion.result} (${confidenceInfo})`,
+    };
+
+    const nextTopics = allTopics.map((item) => {
+      if (item.id !== topic.id) return item;
+      return { ...item, flashcards: [...item.flashcards, card] };
+    });
+
+    await saveTopicsForUser(user?.id, nextTopics);
+    pushAIActivity({
+      type: "solver",
+      title: "Resultado do solver virou flashcard",
+      detail: expression,
+      notebookId: id,
+      pageId: page?.id,
+      topicId: topic.id,
+    });
+    toast.success("Resultado salvo como flashcard.");
+  };
+
+  const handleSaveMathAsExercise = async () => {
+    if (!lastMathSuggestion?.result) return;
+    const expression = lastMathSuggestion.expression || "Expressão manuscrita";
+    const tema = `Exercício: ${expression.slice(0, 60)}`;
+    const topic = createTopic(tema, selectedSubject, toLocalDateStr(new Date()), false);
+    topic.notas = `Resultado esperado: ${lastMathSuggestion.result}\nPassos: ${(lastMathSuggestion.steps || []).join(" -> ")}`;
+
+    const topics = loadTopics();
+    await saveTopicsForUser(user?.id, [...topics, topic]);
+    updateCurrentPageLink({ subject: selectedSubject, topicId: topic.id, topicTitle: topic.tema });
+    pushAIActivity({
+      type: "solver",
+      title: "Resultado do solver virou exercício",
+      detail: topic.tema,
+      notebookId: id,
+      pageId: page?.id,
+      topicId: topic.id,
+    });
+    toast.success("Resultado salvo como exercício revisável.");
+  };
 
   useEffect(() => {
     if (!drawingState.mathSuggestions.length) return;
@@ -565,7 +757,7 @@ export default function NotebookEditor() {
         user_id: user!.id,
         page_number: newPageNum,
         content: "",
-        drawing_data: emptyDrawing as any,
+        drawing_data: emptyDrawing,
       })
       .select()
       .single();
@@ -585,26 +777,51 @@ export default function NotebookEditor() {
     setCurrentPage(Math.min(currentPage, newPages.length - 1));
   };
 
-  const persistPageLinks = (next: Record<string, NotebookStudyLink>) => {
+  const persistPageLinks = useCallback((next: Record<string, NotebookStudyLink>) => {
     setPageLinks(next);
     localStorage.setItem(NOTEBOOK_LINKS_STORAGE_KEY, JSON.stringify(next));
-  };
+  }, []);
 
-  const updateCurrentPageLink = (link: NotebookStudyLink) => {
+  const persistPageMeta = useCallback((next: Record<string, NotebookPageMeta>) => {
+    setPageMeta(next);
+    localStorage.setItem(NOTEBOOK_META_STORAGE_KEY, JSON.stringify(next));
+  }, []);
+
+  const persistPageSummaries = useCallback((next: Record<string, string>) => {
+    setPageSummaries(next);
+    localStorage.setItem(NOTEBOOK_SUMMARIES_STORAGE_KEY, JSON.stringify(next));
+  }, []);
+
+  const updateCurrentPageMeta = useCallback((updater: (prev: NotebookPageMeta) => NotebookPageMeta) => {
+    if (!pageKey) return;
+    const previous = pageMeta[pageKey] ?? { pinned: false, tags: [] };
+    persistPageMeta({
+      ...pageMeta,
+      [pageKey]: updater(previous),
+    });
+  }, [pageKey, pageMeta, persistPageMeta]);
+
+  const updateCurrentPageLink = useCallback((link: NotebookStudyLink) => {
     if (!pageKey) return;
     persistPageLinks({ ...pageLinks, [pageKey]: link });
-  };
+  }, [pageKey, pageLinks, persistPageLinks]);
 
-  const getPlainPageText = () => {
+  const pushAIActivity = useCallback((activity: Omit<AIActivityItem, "id" | "createdAt">) => {
+    const next = recordAIActivity(activity);
+    if (!id || !page?.id) return;
+    setAiActivities(next.filter((item) => item.notebookId === id && item.pageId === page.id).slice(0, 8));
+  }, [id, page?.id]);
+
+  const getPlainPageText = useCallback(() => {
     const html = page?.content || "";
     return html
       .replace(/<[^>]*>/g, " ")
       .replace(/&nbsp;/g, " ")
       .replace(/\s+/g, " ")
       .trim();
-  };
+  }, [page?.content]);
 
-  const ensureLinkedTopic = () => {
+  const ensureLinkedTopic = useCallback(async () => {
     const allTopics = loadTopics();
     const linked = currentLink?.topicId ? allTopics.find((t) => t.id === currentLink.topicId) : null;
     if (linked) return { allTopics, topic: linked };
@@ -613,40 +830,121 @@ export default function NotebookEditor() {
     const topicName = currentLink?.topicTitle || text.slice(0, 60) || `${notebook?.title || "Caderno"} - pág ${currentPage + 1}`;
     const newTopic = createTopic(topicName, selectedSubject, toLocalDateStr(new Date()), false);
     const nextTopics = [...allTopics, newTopic];
-    saveTopics(nextTopics);
+    await saveTopicsForUser(user?.id, nextTopics);
     updateCurrentPageLink({ subject: selectedSubject, topicId: newTopic.id, topicTitle: newTopic.tema });
+    pushAIActivity({
+      type: "topic",
+      title: "Tópico criado automaticamente",
+      detail: newTopic.tema,
+      notebookId: id,
+      pageId: page?.id,
+      topicId: newTopic.id,
+    });
     return { allTopics: nextTopics, topic: newTopic };
-  };
+  }, [currentLink?.topicId, currentLink?.topicTitle, currentPage, getPlainPageText, id, notebook?.title, page?.id, pushAIActivity, selectedSubject, updateCurrentPageLink, user?.id]);
 
-  const handleCreateTopicFromPage = () => {
+  const handleCreateTopicFromPage = async () => {
     const text = getPlainPageText();
     const topicName = text.slice(0, 60) || `${notebook?.title || "Caderno"} - pág ${currentPage + 1}`;
     const newTopic = createTopic(topicName, selectedSubject, toLocalDateStr(new Date()), false);
     const topics = loadTopics();
-    saveTopics([...topics, newTopic]);
+    await saveTopicsForUser(user?.id, [...topics, newTopic]);
     updateCurrentPageLink({ subject: selectedSubject, topicId: newTopic.id, topicTitle: newTopic.tema });
+    pushAIActivity({
+      type: "topic",
+      title: "Tópico criado da página",
+      detail: newTopic.tema,
+      notebookId: id,
+      pageId: page?.id,
+      topicId: newTopic.id,
+    });
     toast.success("Tópico criado a partir da página.");
+  };
+
+  const handleGenerateSummaryFromPage = async () => {
+    try {
+      const notes = getPlainPageText();
+      if (!notes) {
+        toast.info("Adicione conteúdo na página para gerar resumo.");
+        return;
+      }
+
+        const { data, error } = await supabase.functions.invoke<GenerateFlashcardsResponse>("generate-flashcards", {
+        body: {
+          tema: currentLink?.topicTitle || notebook?.title || `Página ${currentPage + 1}`,
+          materia: selectedSubject,
+          notas: notes,
+          somenteResumo: true,
+        },
+      });
+
+      if (error) throw error;
+      const summaryText = String(data?.resumo || "").trim();
+      if (!summaryText) {
+        toast.info("A IA não retornou resumo desta vez.");
+        return;
+      }
+
+      if (pageKey) {
+        persistPageSummaries({ ...pageSummaries, [pageKey]: summaryText });
+      }
+      pushAIActivity({
+        type: "summary",
+        title: "Resumo gerado",
+        detail: summaryText.slice(0, 120),
+        notebookId: id,
+        pageId: page?.id,
+        topicId: currentLink?.topicId ?? undefined,
+      });
+      toast.success("Resumo da página atualizado.");
+    } catch (error) {
+      console.error(error);
+      toast.error("Não foi possível gerar resumo da página.");
+    }
   };
 
   const handleGenerateFlashcardsFromPage = async () => {
     setGeneratingStudy("flashcards");
     try {
-      const { allTopics, topic } = ensureLinkedTopic();
+      const { allTopics, topic } = await ensureLinkedTopic();
       const notes = getPlainPageText();
-      const { data, error } = await supabase.functions.invoke("generate-flashcards", {
+      let summaryText = currentSummary;
+
+      if (!summaryText) {
+          const summaryRes = await supabase.functions.invoke<GenerateFlashcardsResponse>("generate-flashcards", {
+          body: {
+            tema: topic.tema,
+            materia: topic.materia,
+            notas: notes,
+            somenteResumo: true,
+          },
+        });
+
+        if (summaryRes.error) throw summaryRes.error;
+        summaryText = (summaryRes.data?.resumo || "").trim();
+        if (pageKey && summaryText) {
+          persistPageSummaries({ ...pageSummaries, [pageKey]: summaryText });
+        }
+      }
+
+      const notesForFlashcards = summaryText
+        ? `Resumo da página:\n${summaryText}\n\nAnotações da página:\n${notes}`
+        : notes;
+
+        const { data, error } = await supabase.functions.invoke<GenerateFlashcardsResponse>("generate-flashcards", {
         body: {
           tema: topic.tema,
           materia: topic.materia,
-          notas: notes,
+          notas: notesForFlashcards,
           quantidade: 8,
         },
       });
       if (error) throw error;
 
-      const generated: Flashcard[] = (data?.flashcards || []).map((c: any) => ({
+      const generated: Flashcard[] = (data?.flashcards || []).map((card) => ({
         id: crypto.randomUUID(),
-        frente: c.frente,
-        verso: c.verso,
+        frente: card.frente,
+        verso: card.verso,
       }));
 
       const dedupe = new Map<string, Flashcard>();
@@ -656,10 +954,24 @@ export default function NotebookEditor() {
           const key = `${card.frente.toLowerCase().trim()}::${card.verso.toLowerCase().trim()}`;
           if (!dedupe.has(key)) dedupe.set(key, card);
         });
-        return { ...t, notas: notes || t.notas, flashcards: Array.from(dedupe.values()) };
+        const mergedNotes = summaryText
+          ? `Resumo automático da página:\n${summaryText}\n\n${notes || t.notas}`
+          : notes || t.notas;
+        return { ...t, notas: mergedNotes, flashcards: Array.from(dedupe.values()) };
       });
 
-      saveTopics(nextTopics);
+      await saveTopicsForUser(user?.id, nextTopics);
+      if (pageKey && summaryText) {
+        persistPageSummaries({ ...pageSummaries, [pageKey]: summaryText });
+      }
+      pushAIActivity({
+        type: "flashcards",
+        title: "Flashcards gerados",
+        detail: `${generated.length} cards para ${topic.tema}`,
+        notebookId: id,
+        pageId: page?.id,
+        topicId: topic.id,
+      });
       toast.success(`${generated.length} flashcards gerados para esta página.`);
     } catch (error) {
       console.error(error);
@@ -675,14 +987,16 @@ export default function NotebookEditor() {
     setQuizSelected(null);
     setQuizScore(0);
     setQuizFinished(false);
+    setQuizWrongQuestions([]);
+    setQuizResultSaved(false);
   };
 
   const handleGenerateQuizFromPage = async () => {
     setGeneratingStudy("quiz");
     try {
-      const { topic } = ensureLinkedTopic();
+      const { topic } = await ensureLinkedTopic();
       const notes = getPlainPageText();
-      const { data, error } = await supabase.functions.invoke("generate-quiz", {
+      const { data, error } = await supabase.functions.invoke<GenerateQuizResponse>("generate-quiz", {
         body: {
           tema: topic.tema,
           materia: topic.materia,
@@ -700,6 +1014,14 @@ export default function NotebookEditor() {
       resetNotebookQuiz();
       setQuizQuestions(data.questions);
       setQuizDialogOpen(true);
+      pushAIActivity({
+        type: "quiz",
+        title: "Quiz gerado",
+        detail: `${data.questions.length} perguntas para ${topic.tema}`,
+        notebookId: id,
+        pageId: page?.id,
+        topicId: topic.id,
+      });
     } catch (error) {
       console.error(error);
       toast.error("Não foi possível gerar quiz da página.");
@@ -713,16 +1035,100 @@ export default function NotebookEditor() {
     setQuizSelected(idx);
     if (idx === quizQuestions[quizIndex].correta) {
       setQuizScore((value) => value + 1);
+    } else {
+      setQuizWrongQuestions((prev) => [...prev, quizQuestions[quizIndex].pergunta]);
     }
   };
 
+  const saveNotebookQuizResult = useCallback(async () => {
+    if (quizResultSaved || quizQuestions.length === 0) return;
+
+    const { allTopics, topic } = await ensureLinkedTopic();
+    const normalized = quizQuestions.length > 0 ? quizScore / quizQuestions.length : 0;
+    const nextTopics = allTopics.map((item) => {
+      if (item.id !== topic.id) return item;
+      const nextRating = Math.max(1, Math.min(5, Math.round(normalized * 5)));
+      const nextErrors = [...(item.quizErrors ?? []), ...quizWrongQuestions].slice(-12);
+      return {
+        ...item,
+        quizAttempts: (item.quizAttempts ?? 0) + 1,
+        quizLastScore: normalized,
+        quizErrors: nextErrors,
+        rating: item.rating === 0 ? nextRating : Math.round((item.rating + nextRating) / 2),
+      };
+    });
+
+    await saveTopicsForUser(user?.id, nextTopics);
+    setQuizResultSaved(true);
+    pushAIActivity({
+      type: "quiz",
+      title: "Resultado do quiz salvo",
+      detail: `${quizScore}/${quizQuestions.length} em ${topic.tema}`,
+      notebookId: id,
+      pageId: page?.id,
+      topicId: topic.id,
+    });
+  }, [ensureLinkedTopic, id, page?.id, pushAIActivity, quizQuestions.length, quizResultSaved, quizScore, quizWrongQuestions, user?.id]);
+
   const nextNotebookQuiz = () => {
     if (quizIndex + 1 >= quizQuestions.length) {
+      void saveNotebookQuizResult();
       setQuizFinished(true);
       return;
     }
     setQuizIndex((value) => value + 1);
     setQuizSelected(null);
+  };
+
+  const searchAndJumpToPage = () => {
+    const query = searchQuery.trim().toLowerCase();
+    if (!query) return;
+
+    const nextIndex = pages.findIndex((item) => {
+      const html = item.content || "";
+      const text = html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").toLowerCase();
+      const key = id ? `${id}:${item.id}` : "";
+      const meta = key ? pageMeta[key] : undefined;
+      const tagMatch = (meta?.tags ?? []).some((tag) => tag.toLowerCase().includes(query));
+      return text.includes(query) || tagMatch;
+    });
+
+    if (nextIndex >= 0) {
+      setCurrentPage(nextIndex);
+      toast.success(`Ir para página ${nextIndex + 1}`);
+    } else {
+      toast.info("Nenhuma página encontrada para essa busca.");
+    }
+  };
+
+  const handleSyncSummaryToTopic = async () => {
+    if (!currentSummary.trim()) {
+      toast.info("Gere um resumo antes de enviar para o tópico.");
+      return;
+    }
+
+    const { allTopics, topic } = await ensureLinkedTopic();
+    const nextTopics = allTopics.map((item) =>
+      item.id === topic.id
+        ? {
+            ...item,
+            notas: item.notas.trim()
+              ? `${item.notas.trim()}\n\nResumo da página:\n${currentSummary}`
+              : `Resumo da página:\n${currentSummary}`,
+          }
+        : item
+    );
+
+    await saveTopicsForUser(user?.id, nextTopics);
+    pushAIActivity({
+      type: "sync",
+      title: "Resumo enviado ao tópico",
+      detail: topic.tema,
+      notebookId: id,
+      pageId: page?.id,
+      topicId: topic.id,
+    });
+    toast.success("Resumo enviado para o tópico vinculado.");
   };
 
   if (loading) {
@@ -748,7 +1154,7 @@ export default function NotebookEditor() {
             <button
               type="button"
               onClick={() => setMode("text")}
-              className={`flex items-center gap-1 px-4 py-2 sm:px-3 sm:py-1 rounded-md text-sm font-medium transition-all whitespace-nowrap ${
+              className={`flex-1 sm:flex-none justify-center flex items-center gap-1 px-4 py-2 sm:px-3 sm:py-1 rounded-md text-sm font-medium transition-all whitespace-nowrap ${
                 mode === "text" ? "bg-background text-foreground shadow-sm" : "text-muted-foreground"
               }`}
             >
@@ -758,7 +1164,7 @@ export default function NotebookEditor() {
             <button
               type="button"
               onClick={() => setMode("draw")}
-              className={`flex items-center gap-1 px-4 py-2 sm:px-3 sm:py-1 rounded-md text-sm font-medium transition-all whitespace-nowrap ${
+              className={`flex-1 sm:flex-none justify-center flex items-center gap-1 px-4 py-2 sm:px-3 sm:py-1 rounded-md text-sm font-medium transition-all whitespace-nowrap ${
                 mode === "draw" ? "bg-background text-foreground shadow-sm" : "text-muted-foreground"
               }`}
             >
@@ -767,9 +1173,9 @@ export default function NotebookEditor() {
             </button>
           </div>
 
-          <div className="order-6 sm:order-none w-full sm:w-auto flex items-center gap-2 overflow-x-auto">
+          <div className="order-6 sm:order-none w-full sm:w-auto flex flex-wrap sm:flex-nowrap items-center gap-2">
             <Select value={selectedSubject} onValueChange={(v) => setSelectedSubject(v as Subject)}>
-              <SelectTrigger className="h-9 min-w-[150px]">
+              <SelectTrigger className="h-9 w-full sm:w-auto min-w-0 sm:min-w-[150px]">
                 <SelectValue placeholder="Matéria" />
               </SelectTrigger>
               <SelectContent>
@@ -779,43 +1185,173 @@ export default function NotebookEditor() {
               </SelectContent>
             </Select>
 
-            <Button variant="outline" size="sm" className="gap-1.5" onClick={handleCreateTopicFromPage}>
-              <BookPlus className="w-4 h-4" /> Criar tópico
-            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="outline" size="sm" className="gap-1.5 w-full sm:w-auto justify-center" disabled={generatingStudy !== "none"}>
+                  {generatingStudy === "none" ? <Sparkles className="w-4 h-4" /> : <Loader2 className="w-4 h-4 animate-spin" />}
+                  IA
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-56">
+                <DropdownMenuLabel>Ferramentas da página</DropdownMenuLabel>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onClick={() => { handleGenerateSummaryFromPage().catch((error) => console.error(error)); }}>
+                  Resumir página
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => { handleGenerateFlashcardsFromPage().catch((error) => console.error(error)); }}>
+                  Gerar flashcards
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => { handleGenerateQuizFromPage().catch((error) => console.error(error)); }}>
+                  Gerar quiz {quizDifficulty !== "medio" ? `(nível ${quizDifficulty})` : ""}
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => { handleCreateTopicFromPage().catch((error) => console.error(error)); }}>
+                  Criar tópico
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onClick={() => setQuizDifficulty("facil")}>Quiz fácil</DropdownMenuItem>
+                <DropdownMenuItem onClick={() => setQuizDifficulty("medio")}>Quiz médio</DropdownMenuItem>
+                <DropdownMenuItem onClick={() => setQuizDifficulty("dificil")}>Quiz difícil</DropdownMenuItem>
+                <DropdownMenuItem onClick={() => {
+                  updateCurrentPageMeta((prev) => ({ ...prev, pinned: !prev.pinned }));
+                }}>
+                  {currentMeta.pinned ? "Desfixar página" : "Fixar página"}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
 
-            <Button
-              variant="outline"
-              size="sm"
-              className="gap-1.5"
-              onClick={handleGenerateFlashcardsFromPage}
-              disabled={generatingStudy !== "none"}
-            >
-              {generatingStudy === "flashcards" ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
-              Flashcards
-            </Button>
-
-            <div className="flex items-center gap-1 rounded-md border px-1 py-1">
-              <Button size="sm" variant={quizDifficulty === "facil" ? "default" : "ghost"} onClick={() => setQuizDifficulty("facil")}>F</Button>
-              <Button size="sm" variant={quizDifficulty === "medio" ? "default" : "ghost"} onClick={() => setQuizDifficulty("medio")}>M</Button>
-              <Button size="sm" variant={quizDifficulty === "dificil" ? "default" : "ghost"} onClick={() => setQuizDifficulty("dificil")}>D</Button>
+            <div className="flex items-center gap-1 rounded-md border px-2 py-1 w-full sm:w-auto">
+              <input
+                value={searchQuery}
+                onChange={(event) => setSearchQuery(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") searchAndJumpToPage();
+                }}
+                placeholder="Buscar página"
+                className="h-8 sm:h-7 w-full sm:w-32 bg-transparent text-sm outline-none"
+              />
+              <Button size="sm" variant="ghost" onClick={searchAndJumpToPage}>Ir</Button>
             </div>
 
-            <Button
-              variant="outline"
-              size="sm"
-              className="gap-1.5"
-              onClick={handleGenerateQuizFromPage}
-              disabled={generatingStudy !== "none"}
-            >
-              {generatingStudy === "quiz" ? <Loader2 className="w-4 h-4 animate-spin" /> : <Brain className="w-4 h-4" />}
-              Quiz da página
-            </Button>
-
             {currentLink?.topicTitle && (
-              <span className="text-xs text-muted-foreground whitespace-nowrap rounded-md border px-2 py-1">
+              <span className="text-xs text-muted-foreground rounded-md border px-2 py-1 max-w-full sm:max-w-[260px] truncate">
                 Vinculado: {currentLink.topicTitle}
               </span>
             )}
+          </div>
+
+          {currentSummary && (
+            <div className="order-7 w-full rounded-lg border border-border/70 bg-muted/30 px-3 py-2">
+              <p className="text-[11px] uppercase tracking-wide text-muted-foreground mb-1">Resumo automático da página</p>
+              <p className="text-sm text-foreground/90 max-h-16 overflow-y-auto">{currentSummary}</p>
+            </div>
+          )}
+
+          <div className="order-7 w-full rounded-lg border border-border/70 bg-card/70 p-3 space-y-3">
+            <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+              <div className="space-y-1">
+                <p className="text-[11px] uppercase tracking-[0.22em] text-muted-foreground">Workspace de IA</p>
+                <p className="text-sm font-medium">
+                  {currentLink?.topicTitle ? `Conectado a ${currentLink.topicTitle}` : "Esta pagina ainda nao virou um topico de estudo"}
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  {currentLink?.topicTitle
+                    ? "Use resumo, quiz e flashcards para fortalecer esse mesmo tema."
+                    : "Crie um topico a partir desta pagina para aproveitar melhor resumo, quiz e flashcards."}
+                </p>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                {!currentLink?.topicTitle ? (
+                  <Button size="sm" variant="outline" onClick={() => { handleCreateTopicFromPage().catch((error) => console.error(error)); }}>
+                    Criar topico de estudo
+                  </Button>
+                ) : null}
+                {currentSummary ? (
+                  <Button size="sm" variant="outline" onClick={() => { handleSyncSummaryToTopic().catch((error) => console.error(error)); }}>
+                    Enviar resumo para o topico
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+
+            <div className="grid gap-3 lg:grid-cols-[1.2fr_0.8fr]">
+              <div className="rounded-lg border border-border/60 bg-background/50 p-3">
+                <p className="text-sm font-medium">Acoes rapidas</p>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Comece pelo resumo e depois use esse contexto para gerar flashcards, quiz e atualizar o topico.
+                </p>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <Button size="sm" variant="outline" onClick={() => { handleGenerateSummaryFromPage().catch((error) => console.error(error)); }}>
+                    Resumir
+                  </Button>
+                  <Button size="sm" variant="outline" onClick={() => { handleGenerateFlashcardsFromPage().catch((error) => console.error(error)); }}>
+                    Flashcards
+                  </Button>
+                  <Button size="sm" variant="outline" onClick={() => { handleGenerateQuizFromPage().catch((error) => console.error(error)); }}>
+                    Quiz
+                  </Button>
+                </div>
+              </div>
+
+              <div className="rounded-lg border border-border/60 bg-background/50 p-3">
+                <p className="text-sm font-medium">Historico da pagina</p>
+                <div className="mt-3 space-y-2">
+                  {aiActivities.length > 0 ? aiActivities.map((activity) => (
+                    <div key={activity.id} className="rounded-md border border-border/50 bg-card/80 px-3 py-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-sm font-medium">{activity.title}</p>
+                        <span className="text-[11px] text-muted-foreground">
+                          {new Date(activity.createdAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-xs text-muted-foreground">{activity.detail}</p>
+                    </div>
+                  )) : (
+                    <p className="text-xs text-muted-foreground">
+                      As ultimas acoes feitas com IA nesta pagina vao aparecer aqui conforme voce usar resumo, quiz, flashcards e sincronizacao.
+                    </p>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="order-8 w-full flex flex-wrap items-center gap-2 rounded-lg border border-border/70 bg-muted/20 px-3 py-2">
+            <input
+              value={tagInput}
+              onChange={(event) => setTagInput(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key !== "Enter") return;
+                event.preventDefault();
+                const normalized = tagInput.trim();
+                if (!normalized) return;
+                updateCurrentPageMeta((prev) => {
+                  const tags = Array.from(new Set([...prev.tags, normalized]));
+                  return { ...prev, tags };
+                });
+                setTagInput("");
+              }}
+              placeholder="Adicionar tag e Enter"
+              className="h-8 w-full sm:w-52 rounded-md border bg-background px-2 text-sm outline-none"
+            />
+
+            <div className="flex flex-wrap gap-1.5">
+              {currentMeta.tags.map((tag) => (
+                <button
+                  key={tag}
+                  className="rounded-md border border-border bg-background px-2 py-1 text-xs"
+                  onClick={() => {
+                    updateCurrentPageMeta((prev) => ({
+                      ...prev,
+                      tags: prev.tags.filter((item) => item !== tag),
+                    }));
+                  }}
+                  title="Remover tag"
+                >
+                  {tag} x
+                </button>
+              ))}
+            </div>
           </div>
 
           <Button
@@ -829,7 +1365,7 @@ export default function NotebookEditor() {
           </Button>
 
           {/* Page nav */}
-          <div className="order-5 sm:order-none w-full sm:w-auto flex items-center gap-1 sm:ml-auto overflow-x-auto pb-0.5 sm:pb-0">
+          <div className="order-5 sm:order-none w-full sm:w-auto flex flex-wrap sm:flex-nowrap items-center gap-1 sm:ml-auto pb-0.5 sm:pb-0">
             <Button
               variant="ghost"
               size="icon"
@@ -839,7 +1375,7 @@ export default function NotebookEditor() {
             >
               <ChevronLeft className="w-4 h-4" />
             </Button>
-            <span className="text-sm text-muted-foreground min-w-[60px] text-center">
+            <span className="text-sm text-muted-foreground min-w-[60px] text-center px-1">
               {currentPage + 1} / {pages.length}
             </span>
             <Button
@@ -876,11 +1412,19 @@ export default function NotebookEditor() {
           onUndo={undoStroke}
           onAddSticky={addStickyNote}
           mathStatus={mathStatus}
+          autoSolveEnabled={autoSolveEnabled}
+          onToggleAutoSolve={setAutoSolveEnabled}
+          onSolveNow={() => {
+            handleManualSolveNow().catch((error) => {
+              console.error("Erro ao resolver manualmente:", error);
+            });
+          }}
+          solvingMath={solvingMath}
         />
       )}
 
       {/* Editor */}
-      <div className={`flex-1 ${expandedEditor ? "w-full px-2 sm:px-4 py-2" : "container max-w-5xl mx-auto px-4 py-4"}`}>
+      <div className={`flex-1 ${expandedEditor ? "w-full px-2 sm:px-4 py-2" : "container max-w-5xl mx-auto px-2 sm:px-4 py-3 sm:py-4"}`}>
         <div className={`relative ${expandedEditor ? "h-[calc(100vh-130px)]" : "h-full"}`}>
           <RichEditor
             content={page?.content || ""}
@@ -897,7 +1441,7 @@ export default function NotebookEditor() {
             strokes={drawingState.strokes}
             onStrokesChange={handleStrokesChange}
             mathSuggestions={drawingState.mathSuggestions}
-            onAutoSolve={handleAutoSolve}
+            onAutoSolve={autoSolveEnabled ? handleAutoSolve : undefined}
             active={mode === "draw"}
             penColor={penColor}
             penWidth={penWidth}
@@ -908,6 +1452,25 @@ export default function NotebookEditor() {
             <div className="absolute top-3 right-3 z-30 rounded-full bg-background/80 border border-border px-2 py-1 text-xs text-muted-foreground flex items-center gap-1.5 backdrop-blur-sm">
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
               Processando
+            </div>
+          )}
+
+          {mode === "draw" && lastMathSuggestion?.result && (
+            <div className="absolute bottom-3 left-3 right-3 z-30 rounded-xl border border-border bg-background/90 backdrop-blur-sm p-3 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-sm font-medium">Solver: {lastMathSuggestion.expression || "expressão"} = {lastMathSuggestion.result}</p>
+                <span className={`text-xs font-semibold ${confidenceLabel(lastMathSuggestion.confidence).className}`}>
+                  {confidenceLabel(lastMathSuggestion.confidence).label}
+                </span>
+              </div>
+              {lastMathSuggestion.steps?.length ? (
+                <p className="text-xs text-muted-foreground">{lastMathSuggestion.steps.join(" -> ")}</p>
+              ) : null}
+              <div className="flex flex-wrap gap-2">
+                <Button size="sm" variant="outline" onClick={handleSaveMathAsNote}>Salvar como anotação</Button>
+                <Button size="sm" variant="outline" onClick={() => { handleSaveMathAsFlashcard().catch((error) => console.error(error)); }}>Virar flashcard</Button>
+                <Button size="sm" onClick={() => { handleSaveMathAsExercise().catch((error) => console.error(error)); }}>Virar exercício revisável</Button>
+              </div>
             </div>
           )}
 

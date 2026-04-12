@@ -14,6 +14,66 @@ export type Database = {
   }
   public: {
     Tables: {
+      admin_action_logs: {
+        Row: {
+          action_type: string
+          admin_id: string
+          after_state: Json | null
+          before_state: Json | null
+          created_at: string
+          id: string
+          note: string
+          user_id: string
+        }
+        Insert: {
+          action_type: string
+          admin_id: string
+          after_state?: Json | null
+          before_state?: Json | null
+          created_at?: string
+          id?: string
+          note?: string
+          user_id: string
+        }
+        Update: {
+          action_type?: string
+          admin_id?: string
+          after_state?: Json | null
+          before_state?: Json | null
+          created_at?: string
+          id?: string
+          note?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
+      admin_user_snapshots: {
+        Row: {
+          created_at: string
+          created_by: string
+          id: string
+          reason: string
+          snapshot: Json
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          created_by: string
+          id?: string
+          reason?: string
+          snapshot?: Json
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          created_by?: string
+          id?: string
+          reason?: string
+          snapshot?: Json
+          user_id?: string
+        }
+        Relationships: []
+      }
       notebook_pages: {
         Row: {
           content: string
@@ -55,6 +115,105 @@ export type Database = {
           },
         ]
       }
+      notebook_page_state: {
+        Row: {
+          created_at: string
+          link_payload: Json
+          meta_payload: Json
+          notebook_id: string
+          page_id: string
+          summary: string
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          link_payload?: Json
+          meta_payload?: Json
+          notebook_id: string
+          page_id: string
+          summary?: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          link_payload?: Json
+          meta_payload?: Json
+          notebook_id?: string
+          page_id?: string
+          summary?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "notebook_page_state_notebook_id_fkey"
+            columns: ["notebook_id"]
+            isOneToOne: false
+            referencedRelation: "notebooks"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "notebook_page_state_page_id_fkey"
+            columns: ["page_id"]
+            isOneToOne: true
+            referencedRelation: "notebook_pages"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      notebook_ai_activities: {
+        Row: {
+          created_at: string
+          detail: string
+          id: string
+          notebook_id: string | null
+          page_id: string | null
+          title: string
+          topic_id: string | null
+          type: string
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          detail?: string
+          id?: string
+          notebook_id?: string | null
+          page_id?: string | null
+          title: string
+          topic_id?: string | null
+          type: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          detail?: string
+          id?: string
+          notebook_id?: string | null
+          page_id?: string | null
+          title?: string
+          topic_id?: string | null
+          type?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "notebook_ai_activities_notebook_id_fkey"
+            columns: ["notebook_id"]
+            isOneToOne: false
+            referencedRelation: "notebooks"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "notebook_ai_activities_page_id_fkey"
+            columns: ["page_id"]
+            isOneToOne: false
+            referencedRelation: "notebook_pages"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       notebooks: {
         Row: {
           cover_color: string
@@ -91,6 +250,7 @@ export type Database = {
           created_at: string
           display_name: string
           id: string
+          is_admin: boolean
           updated_at: string
         }
         Insert: {
@@ -98,6 +258,7 @@ export type Database = {
           created_at?: string
           display_name?: string
           id: string
+          is_admin?: boolean
           updated_at?: string
         }
         Update: {
@@ -105,7 +266,179 @@ export type Database = {
           created_at?: string
           display_name?: string
           id?: string
+          is_admin?: boolean
           updated_at?: string
+        }
+        Relationships: []
+      }
+      study_state: {
+        Row: {
+          created_at: string
+          sessions: Json
+          topics: Json
+          updated_at: string
+          user_id: string
+          weekly_slots: Json
+        }
+        Insert: {
+          created_at?: string
+          sessions?: Json
+          topics?: Json
+          updated_at?: string
+          user_id: string
+          weekly_slots?: Json
+        }
+        Update: {
+          created_at?: string
+          sessions?: Json
+          topics?: Json
+          updated_at?: string
+          user_id?: string
+          weekly_slots?: Json
+        }
+        Relationships: []
+      }
+      study_sessions: {
+        Row: {
+          created_at: string
+          duration_ms: number
+          end_at: string | null
+          id: string
+          start_at: string
+          subject: string | null
+          topic_id: string | null
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          duration_ms?: number
+          end_at?: string | null
+          id: string
+          start_at: string
+          subject?: string | null
+          topic_id?: string | null
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          duration_ms?: number
+          end_at?: string | null
+          id?: string
+          start_at?: string
+          subject?: string | null
+          topic_id?: string | null
+          user_id?: string
+        }
+        Relationships: []
+      }
+      gamification_profiles: {
+        Row: {
+          created_at: string
+          state: Json
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          state?: Json
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          state?: Json
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
+      study_topics: {
+        Row: {
+          created_at: string
+          flashcards: Json
+          id: string
+          materia: string
+          notas: string
+          quiz_attempts: number
+          quiz_errors: Json
+          quiz_last_score: number | null
+          rating: number
+          revisions: Json
+          skip_weekends_revisions: boolean
+          study_date: string
+          tema: string
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          flashcards?: Json
+          id: string
+          materia: string
+          notas?: string
+          quiz_attempts?: number
+          quiz_errors?: Json
+          quiz_last_score?: number | null
+          rating?: number
+          revisions?: Json
+          skip_weekends_revisions?: boolean
+          study_date: string
+          tema: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          flashcards?: Json
+          id?: string
+          materia?: string
+          notas?: string
+          quiz_attempts?: number
+          quiz_errors?: Json
+          quiz_last_score?: number | null
+          rating?: number
+          revisions?: Json
+          skip_weekends_revisions?: boolean
+          study_date?: string
+          tema?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
+      weekly_slots: {
+        Row: {
+          concluido: boolean
+          created_at: string
+          descricao: string
+          dia: number
+          horario: string
+          id: string
+          materia: string | null
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          concluido?: boolean
+          created_at?: string
+          descricao?: string
+          dia: number
+          horario: string
+          id: string
+          materia?: string | null
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          concluido?: boolean
+          created_at?: string
+          descricao?: string
+          dia?: number
+          horario?: string
+          id?: string
+          materia?: string | null
+          updated_at?: string
+          user_id?: string
         }
         Relationships: []
       }

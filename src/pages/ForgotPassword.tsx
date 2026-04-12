@@ -7,6 +7,10 @@ import { Label } from "@/components/ui/label";
 import { BookOpen, Mail, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 
+function getErrorMessage(error: unknown, fallback: string) {
+  return error instanceof Error ? error.message : fallback;
+}
+
 export default function ForgotPassword() {
   const [email, setEmail] = useState("");
   const [loading, setLoading] = useState(false);
@@ -22,8 +26,8 @@ export default function ForgotPassword() {
       if (error) throw error;
       setSent(true);
       toast.success("Email de recuperação enviado!");
-    } catch (err: any) {
-      toast.error(err.message || "Erro ao enviar email");
+    } catch (error: unknown) {
+      toast.error(getErrorMessage(error, "Erro ao enviar email"));
     } finally {
       setLoading(false);
     }

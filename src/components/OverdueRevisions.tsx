@@ -1,4 +1,5 @@
 import { StudyTopic } from "@/lib/studyData";
+import { daysDiffFromToday } from "@/lib/dateUtils";
 import { SubjectBadge } from "./SubjectBadge";
 import { Button } from "./ui/button";
 import { AlertTriangle } from "lucide-react";
@@ -15,10 +16,7 @@ function formatDate(iso: string) {
 }
 
 function daysOverdue(date: string) {
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const d = new Date(date + "T12:00:00");
-  return Math.floor((today.getTime() - d.getTime()) / 86400000);
+  return Math.abs(daysDiffFromToday(date));
 }
 
 function severityClasses(days: number) {
@@ -45,7 +43,7 @@ export function OverdueRevisions({ revisions, onComplete, onReschedule }: Overdu
           return (
           <div
             key={`${topic.id}-${revisionIndex}`}
-            className={`flex items-center gap-3 p-3 rounded-lg border transition-colors ${severityClasses(overdueDays)}`}
+            className={`flex flex-wrap sm:flex-nowrap items-center gap-3 p-3 rounded-lg border transition-colors ${severityClasses(overdueDays)}`}
           >
             <button
               onClick={() => onComplete(topic.id, revisionIndex)}
@@ -61,11 +59,13 @@ export function OverdueRevisions({ revisions, onComplete, onReschedule }: Overdu
               variant="outline"
               size="sm"
               onClick={() => onReschedule(topic.id, revisionIndex)}
-              className="h-9"
+              className="h-9 w-full sm:w-auto order-3 sm:order-none"
             >
               Reagendar
             </Button>
-            <SubjectBadge subject={topic.materia} />
+            <div className="order-2 sm:order-none ml-auto sm:ml-0">
+              <SubjectBadge subject={topic.materia} />
+            </div>
           </div>
           );
         })}

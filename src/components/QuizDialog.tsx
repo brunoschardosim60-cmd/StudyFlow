@@ -1,15 +1,25 @@
 import { useState } from "react";
 import { StudyTopic } from "@/lib/studyData";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { supabase } from "@/integrations/supabase/client";
 import { Brain, CheckCircle2, XCircle, Loader2 } from "lucide-react";
+import { reportError } from "@/lib/errorHandling";
 
 interface QuizQuestion {
   pergunta: string;
   alternativas: string[];
   correta: number;
   explicacao: string;
+  feedbackErro?: string;
+}
+
+interface GenerateQuizResponse {
+  questions?: QuizQuestion[];
+}
+
+function getErrorMessage(error: unknown, fallback: string) {
+  return error instanceof Error ? error.message : fallback;
 }
 
 interface QuizDialogProps {
@@ -31,8 +41,11 @@ export function QuizDialog({ topic, open, onClose, onSaveResult }: QuizDialogPro
   const [savedResult, setSavedResult] = useState(false);
   const [wrongQuestions, setWrongQuestions] = useState<string[]>([]);
 
-  const generateQuiz = async () => {
+  const generateQuiz = async (options?: { count?: number; focusWrong?: boolean }) => {
     if (!topic) return;
+    const count = options?.count ?? 5;
+    const focusWrong = options?.focusWrong ?? false;
+
     setLoading(true);
     setError("");
     setQuestions([]);
@@ -45,32 +58,38 @@ export function QuizDialog({ topic, open, onClose, onSaveResult }: QuizDialogPro
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 15000);
 
-      const { data, error: fnError } = await supabase.functions.invoke("generate-quiz", {
+      const { data, error: fnError } = await supabase.functions.invoke<GenerateQuizResponse>("generate-quiz", {
         body: {
           tema: topic.tema,
           materia: topic.materia,
           dificuldade: difficulty,
+          quantidade: count,
+          focoErros: focusWrong,
           contexto: {
             dominio: topic.rating,
-            errosRecentes: topic.quizErrors ?? [],
+            errosRecentes: focusWrong
+              ? Array.from(new Set([...wrongQuestions, ...(topic.quizErrors ?? [])])).slice(-10)
+              : topic.quizErrors ?? [],
             atrasadas: topic.revisions.filter((revision) => !revision.completed && revision.scheduledDate).length,
           },
         },
       });
 
       clearTimeout(timeoutId);
+      if (controller.signal.aborted) throw new Error("timeout");
 
       if (fnError) throw fnError;
       if (!data?.questions || !Array.isArray(data.questions)) {
-        throw new Error("Formato de resposta inválido");
+        throw new Error("Formato de resposta invalido");
       }
-      
+
       setQuestions(data.questions);
-    } catch (e: any) {
-      console.error("Quiz error:", e);
-      const errorMsg = e.message?.includes("timeout") 
-        ? "IA demorou demais. Tente novamente."
-        : e.message || "Erro ao gerar quiz. Tente novamente.";
+    } catch (error: unknown) {
+      reportError("Quiz error:", error, { devOnly: true });
+      const message = getErrorMessage(error, "Erro ao gerar quiz. Tente novamente.");
+      const errorMsg = message.includes("timeout")
+        ? "A geracao demorou mais do que o esperado. Tente de novo."
+        : message;
       setError(errorMsg);
     } finally {
       setLoading(false);
@@ -130,21 +149,24 @@ export function QuizDialog({ topic, open, onClose, onSaveResult }: QuizDialogPro
             <Brain className="w-5 h-5 text-accent" />
             Quiz: {topic.tema}
           </DialogTitle>
+          <DialogDescription>
+            Responda as perguntas para revisar este tema e salvar seu desempenho no estudo.
+          </DialogDescription>
         </DialogHeader>
 
         {questions.length === 0 && !loading && !error && (
           <div className="text-center py-8 space-y-4">
             <Brain className="w-12 h-12 text-accent mx-auto" />
             <p className="text-sm text-muted-foreground">
-              A IA vai gerar 5 questões sobre <strong>{topic.tema}</strong> ({topic.materia}) para testar seu conhecimento.
+              Gere 5 perguntas sobre <strong>{topic.tema}</strong> ({topic.materia}) para revisar o que voce ja sabe e o que ainda precisa reforcar.
             </p>
             <div className="flex items-center justify-center gap-2">
-              <Button variant={difficulty === "facil" ? "default" : "outline"} size="sm" onClick={() => setDifficulty("facil")}>Fácil</Button>
-              <Button variant={difficulty === "medio" ? "default" : "outline"} size="sm" onClick={() => setDifficulty("medio")}>Médio</Button>
-              <Button variant={difficulty === "dificil" ? "default" : "outline"} size="sm" onClick={() => setDifficulty("dificil")}>Difícil</Button>
+              <Button variant={difficulty === "facil" ? "default" : "outline"} size="sm" onClick={() => setDifficulty("facil")}>Facil</Button>
+              <Button variant={difficulty === "medio" ? "default" : "outline"} size="sm" onClick={() => setDifficulty("medio")}>Medio</Button>
+              <Button variant={difficulty === "dificil" ? "default" : "outline"} size="sm" onClick={() => setDifficulty("dificil")}>Dificil</Button>
             </div>
             <Button onClick={generateQuiz} className="gap-2">
-              <Brain className="w-4 h-4" /> Gerar Quiz com IA
+              <Brain className="w-4 h-4" /> Gerar quiz
             </Button>
           </div>
         )}
@@ -152,7 +174,7 @@ export function QuizDialog({ topic, open, onClose, onSaveResult }: QuizDialogPro
         {loading && (
           <div className="text-center py-12 space-y-3">
             <Loader2 className="w-8 h-8 animate-spin text-primary mx-auto" />
-            <p className="text-sm text-muted-foreground">Gerando questões com IA...</p>
+            <p className="text-sm text-muted-foreground">Montando suas perguntas...</p>
           </div>
         )}
 
@@ -160,14 +182,14 @@ export function QuizDialog({ topic, open, onClose, onSaveResult }: QuizDialogPro
           <div className="text-center py-8 space-y-4">
             <XCircle className="w-10 h-10 text-destructive mx-auto" />
             <p className="text-sm text-destructive">{error}</p>
-            <Button onClick={generateQuiz} variant="outline">Tentar novamente</Button>
+            <Button onClick={generateQuiz} variant="outline">Tentar de novo</Button>
           </div>
         )}
 
         {q && !finished && (
           <div className="space-y-4">
             <div className="flex justify-between items-center text-sm text-muted-foreground">
-              <span>Questão {currentQ + 1} de {questions.length}</span>
+              <span>Pergunta {currentQ + 1} de {questions.length}</span>
               <span>Acertos: {score}</span>
             </div>
 
@@ -209,8 +231,13 @@ export function QuizDialog({ topic, open, onClose, onSaveResult }: QuizDialogPro
                   )}
                 </div>
                 <p className="text-sm text-muted-foreground">{q.explicacao}</p>
+                {selectedAnswer !== q.correta && q.feedbackErro && (
+                  <p className="text-sm text-destructive/80 rounded-md border border-destructive/25 bg-destructive/5 px-3 py-2">
+                    {q.feedbackErro}
+                  </p>
+                )}
                 <Button onClick={nextQuestion} size="sm">
-                  {currentQ + 1 >= questions.length ? "Ver resultado" : "Próxima"}
+                  {currentQ + 1 >= questions.length ? "Ver resultado" : "Proxima"}
                 </Button>
               </div>
             )}
@@ -225,19 +252,28 @@ export function QuizDialog({ topic, open, onClose, onSaveResult }: QuizDialogPro
               {score}/{questions.length}
             </div>
             <p className="font-heading font-semibold text-lg">
-              {score >= questions.length * 0.7 ? "Excelente! 🎉" : score >= questions.length * 0.4 ? "Bom trabalho! 💪" : "Continue estudando! 📚"}
+              {score >= questions.length * 0.7
+                ? "Voce dominou bem esse tema."
+                : score >= questions.length * 0.4
+                  ? "Voce esta no caminho certo."
+                  : "Vale revisar esse tema mais uma vez."}
             </p>
             <p className="text-sm text-muted-foreground">
-              Você acertou {score} de {questions.length} questões
+              Voce acertou {score} de {questions.length} perguntas.
             </p>
             <div>
               <Button size="sm" variant="outline" onClick={saveQuizResult} disabled={savedResult}>
-                {savedResult ? "Resultado salvo" : "Salvar desempenho no tema"}
+                {savedResult ? "Resultado salvo" : "Salvar resultado no tema"}
               </Button>
             </div>
-            <div className="flex gap-2 justify-center">
+            <div className="flex gap-2 justify-center flex-wrap">
+              {wrongQuestions.length > 0 && (
+                <Button onClick={() => generateQuiz({ count: 3, focusWrong: true })} variant="secondary" className="gap-1.5">
+                  <Brain className="w-3.5 h-3.5" /> Revisar o que eu errei
+                </Button>
+              )}
               <Button onClick={generateQuiz} variant="outline" className="gap-1.5">
-                <Brain className="w-3.5 h-3.5" /> Novo quiz
+                <Brain className="w-3.5 h-3.5" /> Gerar outro quiz
               </Button>
               <Button onClick={() => { onClose(); resetQuiz(); }}>Fechar</Button>
             </div>

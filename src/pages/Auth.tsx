@@ -1,25 +1,23 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
-import { useAuth } from "@/hooks/useAuth";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { BookOpen, Mail, Lock, User, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 
+function getErrorMessage(error: unknown, fallback: string) {
+  return error instanceof Error ? error.message : fallback;
+}
+
 export default function Auth() {
-  const { user } = useAuth();
   const [mode, setMode] = useState<"login" | "signup">("login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
   const [loading, setLoading] = useState(false);
   const navigate = useNavigate();
-
-  useEffect(() => {
-    if (user) navigate("/", { replace: true });
-  }, [user, navigate]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -35,21 +33,22 @@ export default function Auth() {
           },
         });
         if (error) throw error;
-        toast.success("Cadastro realizado! Verifique seu email para confirmar.");
+        toast.success("Conta criada. Confira seu email para confirmar o cadastro.");
       } else {
         const { error } = await supabase.auth.signInWithPassword({ email, password });
         if (error) throw error;
-        navigate("/");
+        window.location.assign("/");
+        return;
       }
-    } catch (err: any) {
-      toast.error(err.message || "Erro na autenticação");
+    } catch (error: unknown) {
+      toast.error(getErrorMessage(error, "Erro na autenticacao"));
     } finally {
       setLoading(false);
     }
   };
 
   const handleGoogle = async () => {
-    // Remove vestígios de tentativas antigas de OAuth no navegador.
+    // Remove vestigios de tentativas antigas de OAuth no navegador.
     for (const key of Object.keys(window.localStorage)) {
       if (key.startsWith("sb-") && key.includes("auth")) {
         window.localStorage.removeItem(key);
@@ -77,7 +76,7 @@ export default function Auth() {
           </div>
           <h1 className="font-heading text-2xl font-bold">StudyFlow</h1>
           <p className="text-muted-foreground text-sm">
-            {mode === "login" ? "Entre na sua conta" : "Crie sua conta"}
+            {mode === "login" ? "Entre para continuar seus estudos." : "Crie sua conta para salvar seu progresso."}
           </p>
         </div>
 
@@ -130,7 +129,7 @@ export default function Auth() {
                   type="password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
+                  placeholder="********"
                   autoComplete={mode === "login" ? "current-password" : "new-password"}
                   className="pl-10"
                   minLength={6}
@@ -147,7 +146,7 @@ export default function Auth() {
 
             <Button type="submit" className="w-full" disabled={loading}>
               {loading && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
-              {mode === "login" ? "Entrar" : "Cadastrar"}
+              {mode === "login" ? "Entrar" : "Criar conta"}
             </Button>
           </form>
 
@@ -172,12 +171,12 @@ export default function Auth() {
         </div>
 
         <p className="text-center text-sm text-muted-foreground">
-          {mode === "login" ? "Não tem conta? " : "Já tem conta? "}
+          {mode === "login" ? "Ainda nao tem conta? " : "Ja tem conta? "}
           <button
             onClick={() => setMode(mode === "login" ? "signup" : "login")}
             className="text-primary hover:underline font-medium"
           >
-            {mode === "login" ? "Cadastrar" : "Entrar"}
+            {mode === "login" ? "Criar conta" : "Entrar"}
           </button>
         </p>
 
@@ -185,7 +184,7 @@ export default function Auth() {
           onClick={() => navigate("/")}
           className="block mx-auto text-xs text-muted-foreground hover:text-foreground transition-colors"
         >
-          Continuar sem conta →
+          Continuar sem entrar
         </button>
       </div>
     </div>

@@ -1,22 +1,10 @@
-import { useRef, useState, useEffect, useCallback, forwardRef, useImperativeHandle } from "react";
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 
 export interface Stroke {
   points: { x: number; y: number }[];
   color: string;
   width: number;
-  tool: "pen" | "eraser";
-}
-
-export interface MathSuggestion {
-  id: string;
-  x: number;
-  y: number;
-  text: string;
-  accepted: boolean;
-  fontSize?: number;
-  createdAt?: number;
-  expiresAt?: number;
-  isError?: boolean;
+  tool: "pen" | "marker" | "eraser";
 }
 
 export interface StrokeBounds {
@@ -26,9 +14,7 @@ export interface StrokeBounds {
   height: number;
 }
 
-const AUTO_SOLVE_DEBOUNCE_MS = 2000;
-
-const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
+const IMAGE_EXPORT_PADDING = 28;
 
 export const getStrokeBounds = (stroke: Stroke): StrokeBounds | null => {
   if (!stroke.points.length) return null;
@@ -45,10 +31,9 @@ export const getStrokeBounds = (stroke: Stroke): StrokeBounds | null => {
     maxY = Math.max(maxY, point.y);
   }
 
-  const padding = stroke.width / 2;
   return {
-    x: minX - padding,
-    y: minY - padding,
+    x: minX - stroke.width / 2,
+    y: minY - stroke.width / 2,
     width: Math.max(0, maxX - minX + stroke.width),
     height: Math.max(0, maxY - minY + stroke.width),
   };
@@ -57,34 +42,19 @@ export const getStrokeBounds = (stroke: Stroke): StrokeBounds | null => {
 export const getStrokesBounds = (strokes: Stroke[]): StrokeBounds | null => {
   if (!strokes.length) return null;
 
-  let minX = Number.POSITIVE_INFINITY;
-  let minY = Number.POSITIVE_INFINITY;
-  let maxX = Number.NEGATIVE_INFINITY;
-  let maxY = Number.NEGATIVE_INFINITY;
-  let hasBounds = false;
+  const validBounds = strokes.map(getStrokeBounds).filter((bounds): bounds is StrokeBounds => Boolean(bounds));
+  if (!validBounds.length) return null;
 
-  for (const stroke of strokes) {
-    const bounds = getStrokeBounds(stroke);
-    if (!bounds) continue;
-    hasBounds = true;
-    minX = Math.min(minX, bounds.x);
-    minY = Math.min(minY, bounds.y);
-    maxX = Math.max(maxX, bounds.x + bounds.width);
-    maxY = Math.max(maxY, bounds.y + bounds.height);
-  }
+  const minX = Math.min(...validBounds.map((bounds) => bounds.x));
+  const minY = Math.min(...validBounds.map((bounds) => bounds.y));
+  const maxX = Math.max(...validBounds.map((bounds) => bounds.x + bounds.width));
+  const maxY = Math.max(...validBounds.map((bounds) => bounds.y + bounds.height));
 
-  if (!hasBounds) return null;
-
-  return {
-    x: minX,
-    y: minY,
-    width: Math.max(0, maxX - minX),
-    height: Math.max(0, maxY - minY),
-  };
+  return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
 };
 
 export interface DrawingCanvasRef {
-  getImageData: () => string | null;
+  getImageData: (bounds?: StrokeBounds | null) => string | null;
   clearCanvas: () => void;
   getStrokeBounds: () => StrokeBounds | null;
   getCanvasSize: () => { width: number; height: number } | null;
@@ -93,43 +63,51 @@ export interface DrawingCanvasRef {
 interface DrawingCanvasProps {
   strokes: Stroke[];
   onStrokesChange: (strokes: Stroke[]) => void;
-  mathSuggestions: MathSuggestion[];
   active: boolean;
   penColor: string;
   penWidth: number;
-  tool: "pen" | "eraser";
-  onAutoSolve?: (strokes: Stroke[]) => void;
+  tool: "pen" | "marker" | "eraser";
 }
 
 export const DrawingCanvas = forwardRef<DrawingCanvasRef, DrawingCanvasProps>(
-  ({ strokes, onStrokesChange, mathSuggestions, active, penColor, penWidth, tool, onAutoSolve }, ref) => {
+  ({ strokes, onStrokesChange, active, penColor, penWidth, tool }, ref) => {
     const canvasRef = useRef<HTMLCanvasElement>(null);
-    const onAutoSolveRef = useRef(onAutoSolve);
     const [isDrawing, setIsDrawing] = useState(false);
     const currentStroke = useRef<Stroke | null>(null);
 
-    useEffect(() => {
-      onAutoSolveRef.current = onAutoSolve;
-    }, [onAutoSolve]);
-
     useImperativeHandle(ref, () => ({
-      getImageData: () => {
+      getImageData: (bounds) => {
         const canvas = canvasRef.current;
         if (!canvas) return null;
-        // Create a temp canvas with white background so AI can see the strokes
+
+        const dpr = window.devicePixelRatio || 1;
+        const crop = bounds
+          ? {
+              x: Math.max(0, Math.floor((bounds.x - IMAGE_EXPORT_PADDING) * dpr)),
+              y: Math.max(0, Math.floor((bounds.y - IMAGE_EXPORT_PADDING) * dpr)),
+              width: Math.min(canvas.width, Math.ceil((bounds.width + IMAGE_EXPORT_PADDING * 2) * dpr)),
+              height: Math.min(canvas.height, Math.ceil((bounds.height + IMAGE_EXPORT_PADDING * 2) * dpr)),
+            }
+          : null;
+
         const tempCanvas = document.createElement("canvas");
-        tempCanvas.width = canvas.width;
-        tempCanvas.height = canvas.height;
+        tempCanvas.width = crop?.width || canvas.width;
+        tempCanvas.height = crop?.height || canvas.height;
         const tempCtx = tempCanvas.getContext("2d");
         if (!tempCtx) return null;
-        tempCtx.fillStyle = "#FFFFFF";
+
+        tempCtx.fillStyle = "#ffffff";
         tempCtx.fillRect(0, 0, tempCanvas.width, tempCanvas.height);
-        tempCtx.drawImage(canvas, 0, 0);
+
+        if (crop) {
+          tempCtx.drawImage(canvas, crop.x, crop.y, crop.width, crop.height, 0, 0, tempCanvas.width, tempCanvas.height);
+        } else {
+          tempCtx.drawImage(canvas, 0, 0);
+        }
+
         return tempCanvas.toDataURL("image/png");
       },
-      clearCanvas: () => {
-        onStrokesChange([]);
-      },
+      clearCanvas: () => onStrokesChange([]),
       getStrokeBounds: () => getStrokesBounds(strokes),
       getCanvasSize: () => {
         const canvas = canvasRef.current;
@@ -147,106 +125,88 @@ export const DrawingCanvas = forwardRef<DrawingCanvasRef, DrawingCanvasProps>(
 
       ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-      const allStrokes = currentStroke.current
-        ? [...strokes, currentStroke.current]
-        : strokes;
-
+      const allStrokes = currentStroke.current ? [...strokes, currentStroke.current] : strokes;
       for (const stroke of allStrokes) {
         if (stroke.points.length < 2) continue;
+
         ctx.beginPath();
-        ctx.strokeStyle = stroke.tool === "eraser" ? "rgba(0,0,0,1)" : stroke.color;
-        ctx.lineWidth = stroke.width;
         ctx.lineCap = "round";
         ctx.lineJoin = "round";
-        ctx.globalCompositeOperation =
-          stroke.tool === "eraser" ? "destination-out" : "source-over";
+        ctx.lineWidth = stroke.width;
+
+        if (stroke.tool === "eraser") {
+          ctx.globalCompositeOperation = "destination-out";
+          ctx.strokeStyle = "rgba(0,0,0,1)";
+        } else {
+          ctx.globalCompositeOperation = "source-over";
+          ctx.strokeStyle = stroke.color;
+          ctx.globalAlpha = stroke.tool === "marker" ? 0.35 : 1;
+        }
 
         ctx.moveTo(stroke.points[0].x, stroke.points[0].y);
-        for (let i = 1; i < stroke.points.length; i++) {
-          ctx.lineTo(stroke.points[i].x, stroke.points[i].y);
+        for (let index = 1; index < stroke.points.length; index += 1) {
+          ctx.lineTo(stroke.points[index].x, stroke.points[index].y);
         }
         ctx.stroke();
+        ctx.globalAlpha = 1;
       }
+
       ctx.globalCompositeOperation = "source-over";
+    }, [strokes]);
 
-      // Draw math suggestions
-      const now = Date.now();
-      for (const suggestion of mathSuggestions) {
-        if (suggestion.accepted) continue;
-        const createdAt = suggestion.createdAt ?? now;
-        const expiresAt = suggestion.expiresAt ?? createdAt + 10_000;
-        if (expiresAt <= now) continue;
-
-        const fadeProgress = clamp((expiresAt - now) / (expiresAt - createdAt), 0, 1);
-        const alpha = 0.2 + fadeProgress * 0.55;
-        const fontSize = clamp(suggestion.fontSize ?? 20, 14, 42);
-
-        ctx.save();
-        ctx.font = `${fontSize}px 'Inter', sans-serif`;
-        ctx.fillStyle = suggestion.isError
-          ? `rgba(239, 68, 68, ${alpha})`
-          : `rgba(59, 130, 246, ${alpha})`;
-        ctx.fillText(suggestion.text, suggestion.x, suggestion.y);
-        ctx.restore();
-      }
-    }, [strokes, mathSuggestions]);
-
-    // Resize observer
     useEffect(() => {
       const canvas = canvasRef.current;
-      if (!canvas) return;
-      const parent = canvas.parentElement;
-      if (!parent) return;
+      if (!canvas || !canvas.parentElement) return;
 
       const resize = () => {
-        const rect = parent.getBoundingClientRect();
+        const rect = canvas.parentElement?.getBoundingClientRect();
+        if (!rect) return;
+
         const dpr = window.devicePixelRatio || 1;
         canvas.width = rect.width * dpr;
         canvas.height = rect.height * dpr;
         canvas.style.width = `${rect.width}px`;
         canvas.style.height = `${rect.height}px`;
+
         const ctx = canvas.getContext("2d");
-        if (ctx) ctx.scale(dpr, dpr);
+        if (ctx) {
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
+          ctx.scale(dpr, dpr);
+        }
+
         redraw();
       };
 
-      const obs = new ResizeObserver(resize);
-      obs.observe(parent);
+      const observer = new ResizeObserver(resize);
+      observer.observe(canvas.parentElement);
       resize();
-      return () => obs.disconnect();
+
+      return () => observer.disconnect();
     }, [redraw]);
 
     useEffect(() => {
       redraw();
     }, [redraw]);
 
-    useEffect(() => {
-      if (!onAutoSolveRef.current || !strokes.length) return;
-
-      const timer = window.setTimeout(() => {
-        onAutoSolveRef.current?.(strokes);
-      }, AUTO_SOLVE_DEBOUNCE_MS);
-
-      return () => window.clearTimeout(timer);
-    }, [strokes]);
-
-    const getPos = (e: React.MouseEvent | React.TouchEvent) => {
+    const getPos = (event: React.MouseEvent | React.TouchEvent) => {
       const canvas = canvasRef.current;
       if (!canvas) return { x: 0, y: 0 };
       const rect = canvas.getBoundingClientRect();
-      if ("touches" in e) {
-        const touch = e.touches[0] || e.changedTouches[0];
+
+      if ("touches" in event) {
+        const touch = event.touches[0] || event.changedTouches[0];
         return { x: touch.clientX - rect.left, y: touch.clientY - rect.top };
       }
-      return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+
+      return { x: event.clientX - rect.left, y: event.clientY - rect.top };
     };
 
-    const startDraw = (e: React.MouseEvent | React.TouchEvent) => {
+    const startDraw = (event: React.MouseEvent | React.TouchEvent) => {
       if (!active) return;
-      e.preventDefault();
-      const pos = getPos(e);
+
+      event.preventDefault();
       currentStroke.current = {
-        points: [pos],
+        points: [getPos(event)],
         color: penColor,
         width: penWidth,
         tool,
@@ -254,19 +214,21 @@ export const DrawingCanvas = forwardRef<DrawingCanvasRef, DrawingCanvasProps>(
       setIsDrawing(true);
     };
 
-    const draw = (e: React.MouseEvent | React.TouchEvent) => {
-      if (!isDrawing || !currentStroke.current || !active) return;
-      e.preventDefault();
-      const pos = getPos(e);
-      currentStroke.current.points.push(pos);
+    const draw = (event: React.MouseEvent | React.TouchEvent) => {
+      if (!active || !isDrawing || !currentStroke.current) return;
+
+      event.preventDefault();
+      currentStroke.current.points.push(getPos(event));
       redraw();
     };
 
     const endDraw = () => {
       if (!isDrawing || !currentStroke.current) return;
+
       if (currentStroke.current.points.length >= 2) {
         onStrokesChange([...strokes, currentStroke.current]);
       }
+
       currentStroke.current = null;
       setIsDrawing(false);
     };
@@ -274,7 +236,7 @@ export const DrawingCanvas = forwardRef<DrawingCanvasRef, DrawingCanvasProps>(
     return (
       <canvas
         ref={canvasRef}
-        className={`absolute inset-0 ${active ? "cursor-crosshair z-20" : "pointer-events-none z-10"}`}
+        className={`absolute inset-0 ${active ? "z-20 cursor-crosshair" : "pointer-events-none z-10"}`}
         onMouseDown={startDraw}
         onMouseMove={draw}
         onMouseUp={endDraw}
@@ -285,7 +247,7 @@ export const DrawingCanvas = forwardRef<DrawingCanvasRef, DrawingCanvasProps>(
         style={{ touchAction: active ? "none" : "auto" }}
       />
     );
-  }
+  },
 );
 
 DrawingCanvas.displayName = "DrawingCanvas";

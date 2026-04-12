@@ -7,6 +7,10 @@ import { Label } from "@/components/ui/label";
 import { BookOpen, Lock, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 
+function getErrorMessage(error: unknown, fallback: string) {
+  return error instanceof Error ? error.message : fallback;
+}
+
 export default function ResetPassword() {
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
@@ -27,8 +31,8 @@ export default function ResetPassword() {
       if (error) throw error;
       toast.success("Senha atualizada com sucesso!");
       navigate("/");
-    } catch (err: any) {
-      toast.error(err.message || "Erro ao atualizar senha");
+    } catch (error: unknown) {
+      toast.error(getErrorMessage(error, "Erro ao atualizar senha"));
     } finally {
       setLoading(false);
     }

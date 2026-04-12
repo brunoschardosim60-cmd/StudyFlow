@@ -43,7 +43,7 @@ export function RichEditor({ content, onChange, userId, notebookId, darkMode, on
     },
     editorProps: {
       attributes: {
-        class: "prose prose-sm sm:prose-base max-w-none focus:outline-none min-h-[60vh] px-6 py-4",
+        class: "prose prose-sm sm:prose-base max-w-none focus:outline-none min-h-[60vh] px-3 sm:px-6 py-4",
       },
     },
   });

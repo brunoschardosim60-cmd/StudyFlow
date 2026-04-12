@@ -1,3 +1,6 @@
+import { daysDiffFromToday, isPastDateLocal, parseLocalDate, startOfLocalDay, toLocalDateStr } from "@/lib/dateUtils";
+import { loadJsonStorage as loadSafeJsonStorage } from "@/lib/storage";
+
 export type Subject =
   | "Matemática"
   | "Biologia"
@@ -70,17 +73,6 @@ export interface WeeklySlot {
   concluido: boolean;
 }
 
-function parseLocalDate(dateStr: string): Date {
-  return new Date(`${dateStr}T12:00:00`);
-}
-
-function toLocalDateStr(date: Date): string {
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, "0");
-  const d = String(date.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
-}
-
 function moveToNextBusinessDay(date: Date): Date {
   const d = new Date(date);
   while (d.getDay() === 0 || d.getDay() === 6) {
@@ -107,32 +99,41 @@ function syncLegacyFields(topic: StudyTopic): StudyTopic {
   };
 }
 
-function normalizeTopic(t: any): StudyTopic {
-  const studyDate = t.studyDate ?? t.dataEstudo ?? toLocalDateStr(new Date());
-  const skipWeekendsRevisions = t.skipWeekendsRevisions ?? false;
+type TopicInput = Partial<StudyTopic> & {
+  dataEstudo?: string;
+  revisoes?: (string | null)[];
+  concluidas?: boolean[];
+};
 
-  const revisions: RevisionStep[] = Array.isArray(t.revisions)
-    ? t.revisions.map((r: any) => ({
-        scheduledDate: r?.scheduledDate ?? null,
-        completed: Boolean(r?.completed),
-        completedAt: r?.completedAt ?? null,
-        difficulty: r?.difficulty ?? "medium",
+type SessionInput = Partial<StudySession>;
+
+function normalizeTopic(input: unknown): StudyTopic {
+  const topic = typeof input === "object" && input !== null ? (input as TopicInput) : {};
+  const studyDate = topic.studyDate ?? topic.dataEstudo ?? toLocalDateStr(new Date());
+  const skipWeekendsRevisions = topic.skipWeekendsRevisions ?? false;
+
+  const revisions: RevisionStep[] = Array.isArray(topic.revisions)
+    ? topic.revisions.map((revision) => ({
+        scheduledDate: revision?.scheduledDate ?? null,
+        completed: Boolean(revision?.completed),
+        completedAt: revision?.completedAt ?? null,
+        difficulty: revision?.difficulty ?? "medium",
       }))
-    : buildRevisionSteps(t.revisoes ?? generateRevisionDates(studyDate, skipWeekendsRevisions), t.concluidas ?? []);
+    : buildRevisionSteps(topic.revisoes ?? generateRevisionDates(studyDate, skipWeekendsRevisions), topic.concluidas ?? []);
 
   return syncLegacyFields({
-    id: t.id ?? crypto.randomUUID(),
-    tema: t.tema ?? "Tema",
-    materia: t.materia ?? "Matemática",
+    id: topic.id ?? crypto.randomUUID(),
+    tema: topic.tema ?? "Tema",
+    materia: topic.materia ?? "Matemática",
     studyDate,
     skipWeekendsRevisions,
     revisions,
-    rating: t.rating ?? 0,
-    notas: t.notas ?? "",
-    flashcards: t.flashcards ?? [],
-    quizAttempts: t.quizAttempts ?? 0,
-    quizLastScore: t.quizLastScore ?? null,
-    quizErrors: t.quizErrors ?? [],
+    rating: topic.rating ?? 0,
+    notas: topic.notas ?? "",
+    flashcards: Array.isArray(topic.flashcards) ? topic.flashcards : [],
+    quizAttempts: topic.quizAttempts ?? 0,
+    quizLastScore: topic.quizLastScore ?? null,
+    quizErrors: Array.isArray(topic.quizErrors) ? topic.quizErrors : [],
   });
 }
 
@@ -199,17 +200,41 @@ export function rescheduleTopicRevision(topic: StudyTopic, index: number, nextDa
   return syncLegacyFields({ ...topic, revisions });
 }
 
-const STORAGE_KEY_TOPICS = "study-topics";
-const STORAGE_KEY_WEEKLY = "study-weekly";
+const LEGACY_STORAGE_KEY_TOPICS = "study-topics";
+const LEGACY_STORAGE_KEY_WEEKLY = "study-weekly";
+const LEGACY_STORAGE_KEY_SESSIONS = "study-sessions";
+const STORAGE_KEY_TOPICS = "study-topics-v2";
+const STORAGE_KEY_WEEKLY = "study-weekly-v2";
+const STORAGE_KEY_SESSIONS = "study-sessions-v2";
+
+function loadJsonStorage<T>(key: string): T | null {
+  return loadSafeJsonStorage<T>(key);
+}
+
+function migrateLegacyStorage<T>(nextKey: string, legacyKey: string, normalize: (value: T) => T): T | null {
+  try {
+    const current = loadJsonStorage<T>(nextKey);
+    if (current !== null) return normalize(current);
+
+    const legacy = loadJsonStorage<T>(legacyKey);
+    if (legacy === null) return null;
+
+    const normalized = normalize(legacy);
+    localStorage.setItem(nextKey, JSON.stringify(normalized));
+    return normalized;
+  } catch {
+    return null;
+  }
+}
 
 export function loadTopics(): StudyTopic[] {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY_TOPICS);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return parsed.map((t: any) => normalizeTopic(t));
+    const migrated = migrateLegacyStorage<unknown[]>(STORAGE_KEY_TOPICS, LEGACY_STORAGE_KEY_TOPICS, (value) =>
+      Array.isArray(value) ? value.map((topic) => normalizeTopic(topic)) : []
+    );
+    return migrated ?? [];
   } catch {
-    return getDefaultTopics();
+    return [];
   }
 }
 
@@ -219,9 +244,10 @@ export function saveTopics(topics: StudyTopic[]) {
 
 export function loadWeekly(): WeeklySlot[] {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY_WEEKLY);
-    if (!raw) return getDefaultWeekly();
-    const parsed: WeeklySlot[] = JSON.parse(raw);
+    const parsed = migrateLegacyStorage<WeeklySlot[]>(STORAGE_KEY_WEEKLY, LEGACY_STORAGE_KEY_WEEKLY, (value) =>
+      Array.isArray(value) ? value : []
+    );
+    if (!parsed) return getDefaultWeekly();
     // Migrate: if missing 07:00 or 23:00 slots, regenerate
     const hours = new Set(parsed.map(s => s.horario));
     if (!hours.has("07:00") || !hours.has("23:00")) {
@@ -239,17 +265,6 @@ export function saveWeekly(slots: WeeklySlot[]) {
   localStorage.setItem(STORAGE_KEY_WEEKLY, JSON.stringify(slots));
 }
 
-function getDefaultTopics(): StudyTopic[] {
-  return [
-    createTopic("Ecologia", "Biologia", "2026-03-13"),
-    createTopic("Fundamentos da matemática", "Matemática", "2026-03-17"),
-    createTopic("Produtos notáveis", "Matemática", "2026-03-25"),
-    createTopic("Propriedades da matéria", "Química", "2026-03-28"),
-    createTopic("Razão, proporção e regra de 3", "Matemática", "2026-03-30"),
-    createTopic("Termologia", "Física", "2026-03-31"),
-  ];
-}
-
 export interface StudySession {
   id: string;
   topicId?: string | null;
@@ -259,74 +274,45 @@ export interface StudySession {
   durationMs: number;
 }
 
-const STORAGE_KEY_SESSIONS = "study-sessions";
+export interface StudyStateSnapshot {
+  topics: StudyTopic[];
+  weekly: WeeklySlot[];
+  sessions: StudySession[];
+}
+
+export interface StudyMomentum {
+  streakDays: number;
+  todayMinutes: number;
+  revisionsCompletedToday: number;
+  weeklyProgressPercent: number;
+  weeklyCompleted: number;
+  weeklyTotal: number;
+  lastActiveDaysAgo: number | null;
+  comebackMode: boolean;
+}
 
 export function loadSessions(): StudySession[] {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY_SESSIONS);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return parsed.map((s: any) => ({
-      ...s,
-      topicId: s.topicId ?? null,
-      subject: s.subject ?? null,
-    }));
+    const migrated = migrateLegacyStorage<unknown[]>(STORAGE_KEY_SESSIONS, LEGACY_STORAGE_KEY_SESSIONS, (value) =>
+      Array.isArray(value)
+        ? value.map((session) => ({
+            ...(typeof session === "object" && session !== null ? session : {}),
+            topicId: (session as SessionInput).topicId ?? null,
+            subject: (session as SessionInput).subject ?? null,
+          }))
+        : []
+    );
+    return migrated ?? [];
   } catch {
     return [];
   }
 }
 
-export function saveSessions(sessions: StudySession[]) {
-  localStorage.setItem(STORAGE_KEY_SESSIONS, JSON.stringify(sessions));
+export function normalizeTopics(input: unknown): StudyTopic[] {
+  return Array.isArray(input) ? input.map((topic) => normalizeTopic(topic)) : [];
 }
 
-export function getStudyHoursStats(sessions: StudySession[]) {
-  const now = new Date();
-  const todayStr = now.toISOString().split("T")[0];
-
-  const startOfWeek = new Date(now);
-  startOfWeek.setDate(now.getDate() - ((now.getDay() + 6) % 7)); // Monday
-  const weekStr = startOfWeek.toISOString().split("T")[0];
-
-  const monthStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
-
-  let todayMs = 0, weekMs = 0, monthMs = 0;
-  for (const s of sessions) {
-    if (!s.durationMs) continue;
-    const dateStr = s.start.split("T")[0];
-    const monthPart = dateStr.substring(0, 7);
-    if (dateStr === todayStr) todayMs += s.durationMs;
-    if (dateStr >= weekStr) weekMs += s.durationMs;
-    if (monthPart === monthStr) monthMs += s.durationMs;
-  }
-
-  const toHours = (ms: number) => Math.round((ms / 3600000) * 10) / 10;
-  return { todayHours: toHours(todayMs), weekHours: toHours(weekMs), monthHours: toHours(monthMs) };
-}
-
-export function getDailyStudyHours(sessions: StudySession[], days = 30) {
-  const result: { date: string; label: string; hours: number }[] = [];
-  const dayNames = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
-  for (let i = days - 1; i >= 0; i--) {
-    const d = new Date();
-    d.setDate(d.getDate() - i);
-    const dateStr = d.toISOString().split("T")[0];
-    let totalMs = 0;
-    for (const s of sessions) {
-      if (!s.durationMs) continue;
-      if (s.start.split("T")[0] === dateStr) totalMs += s.durationMs;
-    }
-    const dd = d.getDate();
-    result.push({
-      date: dateStr,
-      label: i === 0 ? "Hoje" : `${dd}/${String(d.getMonth() + 1).padStart(2, "0")}`,
-      hours: Math.round((totalMs / 3600000) * 10) / 10,
-    });
-  }
-  return result;
-}
-
-function getDefaultWeekly(): WeeklySlot[] {
+export function createDefaultWeeklySlots(): WeeklySlot[] {
   const slots: WeeklySlot[] = [];
   const horarios: string[] = [];
   for (let h = 7; h <= 23; h++) {
@@ -340,8 +326,96 @@ function getDefaultWeekly(): WeeklySlot[] {
   return slots;
 }
 
+export function normalizeWeeklySlots(input: unknown): WeeklySlot[] {
+  if (!Array.isArray(input)) return createDefaultWeeklySlots();
+
+  const parsed = input as WeeklySlot[];
+  const hours = new Set(parsed.map((slot) => slot.horario));
+  if (!hours.has("07:00") || !hours.has("23:00")) {
+    return createDefaultWeeklySlots();
+  }
+
+  return parsed;
+}
+
+export function normalizeSessions(input: unknown): StudySession[] {
+  if (!Array.isArray(input)) return [];
+
+  return input.map((session) => {
+    const normalized = typeof session === "object" && session !== null ? (session as SessionInput) : {};
+    return {
+      ...normalized,
+      id: normalized.id ?? crypto.randomUUID(),
+      start: normalized.start ?? new Date().toISOString(),
+      end: normalized.end ?? null,
+      durationMs: normalized.durationMs ?? 0,
+      topicId: normalized.topicId ?? null,
+      subject: normalized.subject ?? null,
+    };
+  });
+}
+
+export function getLocalStudyStateSnapshot(): StudyStateSnapshot {
+  return {
+    topics: loadTopics(),
+    weekly: loadWeekly(),
+    sessions: loadSessions(),
+  };
+}
+
+export function saveSessions(sessions: StudySession[]) {
+  localStorage.setItem(STORAGE_KEY_SESSIONS, JSON.stringify(sessions));
+}
+
+export function getStudyHoursStats(sessions: StudySession[]) {
+  const now = new Date();
+  const todayStr = toLocalDateStr(now);
+  const startOfWeek = startOfLocalDay(now);
+  startOfWeek.setDate(now.getDate() - ((now.getDay() + 6) % 7)); // Monday
+
+  let todayMs = 0, weekMs = 0, monthMs = 0;
+  for (const s of sessions) {
+    if (!s.durationMs) continue;
+    const sessionDate = new Date(s.start);
+    const dateStr = toLocalDateStr(sessionDate);
+    if (dateStr === todayStr) todayMs += s.durationMs;
+    if (startOfLocalDay(sessionDate).getTime() >= startOfWeek.getTime()) weekMs += s.durationMs;
+    if (sessionDate.getFullYear() === now.getFullYear() && sessionDate.getMonth() === now.getMonth()) {
+      monthMs += s.durationMs;
+    }
+  }
+
+  const toHours = (ms: number) => Math.round((ms / 3600000) * 10) / 10;
+  return { todayHours: toHours(todayMs), weekHours: toHours(weekMs), monthHours: toHours(monthMs) };
+}
+
+export function getDailyStudyHours(sessions: StudySession[], days = 30) {
+  const result: { date: string; label: string; hours: number }[] = [];
+  for (let i = days - 1; i >= 0; i--) {
+    const d = new Date();
+    d.setDate(d.getDate() - i);
+    const dateStr = toLocalDateStr(d);
+    let totalMs = 0;
+    for (const s of sessions) {
+      if (!s.durationMs) continue;
+      if (toLocalDateStr(new Date(s.start)) === dateStr) totalMs += s.durationMs;
+    }
+    const dd = d.getDate();
+    result.push({
+      date: dateStr,
+      label: i === 0 ? "Hoje" : `${dd}/${String(d.getMonth() + 1).padStart(2, "0")}`,
+      hours: Math.round((totalMs / 3600000) * 10) / 10,
+    });
+  }
+  return result;
+}
+
+function getDefaultWeekly(): WeeklySlot[] {
+  return createDefaultWeeklySlots();
+}
+
 export function getTodayRevisions(topics: StudyTopic[]): { topic: StudyTopic; revisionIndex: number }[] {
-  const today = new Date().toISOString().split("T")[0];
+  const today = toLocalDateStr(new Date());
   const results: { topic: StudyTopic; revisionIndex: number }[] = [];
   for (const topic of topics) {
     topic.revisions.forEach((revision, i) => {
@@ -354,11 +428,10 @@ export function getTodayRevisions(topics: StudyTopic[]): { topic: StudyTopic; re
 }
 
 export function getOverdueRevisions(topics: StudyTopic[]): { topic: StudyTopic; revisionIndex: number; date: string }[] {
-  const today = new Date().toISOString().split("T")[0];
   const results: { topic: StudyTopic; revisionIndex: number; date: string }[] = [];
   for (const topic of topics) {
     topic.revisions.forEach((revision, i) => {
-      if (revision.scheduledDate && revision.scheduledDate < today && !revision.completed) {
+      if (revision.scheduledDate && !revision.completed && isPastDateLocal(revision.scheduledDate)) {
         results.push({ topic, revisionIndex: i, date: revision.scheduledDate });
       }
     });
@@ -367,15 +440,12 @@ export function getOverdueRevisions(topics: StudyTopic[]): { topic: StudyTopic; 
 }
 
 export function getUpcomingRevisions(topics: StudyTopic[], days = 7): { topic: StudyTopic; revisionIndex: number; date: string }[] {
-  const today = new Date();
-  const todayStr = today.toISOString().split("T")[0];
-  const end = new Date(today);
-  end.setDate(end.getDate() + days);
-  const endStr = end.toISOString().split("T")[0];
   const results: { topic: StudyTopic; revisionIndex: number; date: string }[] = [];
   for (const topic of topics) {
     topic.revisions.forEach((revision, i) => {
-      if (revision.scheduledDate && !revision.completed && revision.scheduledDate > todayStr && revision.scheduledDate <= endStr) {
+      if (!revision.scheduledDate || revision.completed) return;
+      const diff = daysDiffFromToday(revision.scheduledDate);
+      if (diff > 0 && diff <= days) {
         results.push({ topic, revisionIndex: i, date: revision.scheduledDate });
       }
     });
@@ -384,14 +454,14 @@ export function getUpcomingRevisions(topics: StudyTopic[], days = 7): { topic: S
 }
 
 export function getWeekRevisionSummary(topics: StudyTopic[]) {
-  const today = new Date();
+  const today = startOfLocalDay(new Date());
   const startOfWeek = new Date(today);
   startOfWeek.setDate(today.getDate() - today.getDay() + 1); // Monday
   const endOfWeek = new Date(startOfWeek);
   endOfWeek.setDate(startOfWeek.getDate() + 6); // Sunday
 
-  const startStr = startOfWeek.toISOString().split("T")[0];
-  const endStr = endOfWeek.toISOString().split("T")[0];
+  const startStr = toLocalDateStr(startOfWeek);
+  const endStr = toLocalDateStr(endOfWeek);
 
   let total = 0;
   let done = 0;
@@ -420,4 +490,86 @@ export function getStudyStats(topics: StudyTopic[]) {
   const materias = new Set(topics.map(t => t.materia)).size;
   const overdue = getOverdueRevisions(topics).length;
   return { total, totalRevisoes, totalPossivel, materias, percentual: totalPossivel > 0 ? Math.round((totalRevisoes / totalPossivel) * 100) : 0, overdue };
+}
+
+function toActivityDates(topics: StudyTopic[], sessions: StudySession[]) {
+  const dates = new Set<string>();
+
+  for (const session of sessions) {
+    dates.add(toLocalDateStr(new Date(session.start)));
+  }
+
+  for (const topic of topics) {
+    for (const revision of topic.revisions) {
+      if (!revision.completed) continue;
+      if (revision.completedAt) {
+        dates.add(toLocalDateStr(new Date(revision.completedAt)));
+      } else if (revision.scheduledDate) {
+        dates.add(revision.scheduledDate);
+      }
+    }
+  }
+
+  return dates;
+}
+
+function getStreakDays(activityDates: Set<string>) {
+  let streak = 0;
+  const cursor = startOfLocalDay(new Date());
+
+  while (activityDates.has(toLocalDateStr(cursor))) {
+    streak += 1;
+    cursor.setDate(cursor.getDate() - 1);
+  }
+
+  return streak;
+}
+
+function getLastActiveDaysAgo(activityDates: Set<string>) {
+  if (activityDates.size === 0) return null;
+
+  const sorted = Array.from(activityDates).sort();
+  const lastDate = sorted[sorted.length - 1];
+  return Math.abs(Math.min(daysDiffFromToday(lastDate), 0));
+}
+
+export function getStudyMomentum(topics: StudyTopic[], sessions: StudySession[]): StudyMomentum {
+  const todayStr = toLocalDateStr(new Date());
+  const activityDates = toActivityDates(topics, sessions);
+  const streakDays = getStreakDays(activityDates);
+  const lastActiveDaysAgo = getLastActiveDaysAgo(activityDates);
+
+  const todayMinutes = Math.round(
+    sessions
+      .filter((session) => toLocalDateStr(new Date(session.start)) === todayStr)
+      .reduce((sum, session) => sum + session.durationMs, 0) / 60000
+  );
+
+  const revisionsCompletedToday = topics.reduce((sum, topic) => {
+    return sum + topic.revisions.filter((revision) => {
+      if (!revision.completed) return false;
+      if (revision.completedAt) return toLocalDateStr(new Date(revision.completedAt)) === todayStr;
+      return revision.scheduledDate === todayStr;
+    }).length;
+  }, 0);
+
+  const topicIdsStudiedToday = new Set(
+    sessions
+      .filter((session) => toLocalDateStr(new Date(session.start)) === todayStr && session.topicId)
+      .map((session) => session.topicId as string)
+  );
+
+  const weeklySummary = getWeekRevisionSummary(topics);
+  const weeklyProgressPercent = weeklySummary.total > 0 ? Math.round((weeklySummary.done / weeklySummary.total) * 100) : 0;
+
+  return {
+    streakDays,
+    todayMinutes,
+    revisionsCompletedToday,
+    weeklyProgressPercent,
+    weeklyCompleted: weeklySummary.done,
+    weeklyTotal: weeklySummary.total,
+    lastActiveDaysAgo,
+    comebackMode: (lastActiveDaysAgo ?? 0) >= 2,
+  };
 }

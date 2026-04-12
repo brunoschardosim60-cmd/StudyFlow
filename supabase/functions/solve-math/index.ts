@@ -1,23 +1,55 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-supabase-client-platform, x-supabase-client-platform-version, x-supabase-client-runtime, x-supabase-client-runtime-version",
+  "Access-Control-Allow-Headers":
+    "authorization, x-client-info, apikey, content-type, x-supabase-client-platform, x-supabase-client-platform-version, x-supabase-client-runtime, x-supabase-client-runtime-version",
 };
+
+function jsonResponse(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { ...corsHeaders, "Content-Type": "application/json" },
+  });
+}
+
+async function requireUser(req: Request) {
+  const supabaseUrl = Deno.env.get("SUPABASE_URL");
+  const supabaseAnonKey = Deno.env.get("SUPABASE_ANON_KEY");
+  const authHeader = req.headers.get("Authorization");
+
+  if (!supabaseUrl || !supabaseAnonKey || !authHeader) return null;
+
+  const supabase = createClient(supabaseUrl, supabaseAnonKey, {
+    global: {
+      headers: {
+        Authorization: authHeader,
+      },
+    },
+  });
+
+  const { data, error } = await supabase.auth.getUser();
+  if (error || !data.user) return null;
+  return data.user;
+}
 
 serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
 
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
+
   try {
+    const user = await requireUser(req);
+    if (!user) return jsonResponse({ error: "Unauthorized" }, 401);
+
     const { imageBase64, previousResults } = await req.json();
     const LOVABLE_API_KEY = Deno.env.get("LOVABLE_API_KEY");
     if (!LOVABLE_API_KEY) throw new Error("LOVABLE_API_KEY is not configured");
-
     if (!imageBase64) throw new Error("No image provided");
 
-    // Add timeout (12 seconds max)
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 12000);
+    timeoutId = setTimeout(() => controller.abort(), 12000);
 
     const response = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
       method: "POST",
@@ -56,26 +88,30 @@ REGRAS:
 4. Se houver um "=" sem resposta depois, forneça o resultado
 5. Para contas armadas (vertical com barra), o resultado vai abaixo da barra
 6. Posicione o resultado LOGO APÓS o "=" (mesma linha) ou ABAIXO da barra da conta
-5. Simplifique o resultado ao máximo
-7. Se não encontrar NENHUMA expressão matemática válida, retorne []
-8. Use previousResults para manter coerência e corrigir respostas anteriores quando necessário
-9. Forneça stroke_height aproximado em porcentagem da imagem para dimensionamento visual`
+7. Simplifique o resultado ao máximo
+8. Se não encontrar NENHUMA expressão matemática válida, retorne []
+9. Use previousResults para manter coerência e corrigir respostas anteriores quando necessário
+10. Forneça stroke_height aproximado em porcentagem da imagem para dimensionamento visual
+11. Forneça confidence de 0 a 1 para cada solução (quão confiante está na leitura manuscrita)`,
           },
           {
             role: "user",
             content: [
               {
                 type: "text",
-                text: `Analise esta imagem com escrita à mão e responda APENAS se houver uma conta finalizada com "=" ou uma conta armada com barra. Se for rabisco, desenho livre ou texto sem conta finalizada, retorne [] imediatamente. Para formato horizontal, posicione o resultado imediatamente à direita do último "=" na mesma linha. Para conta armada, posicione abaixo da barra.\n\nContexto anterior para continuidade/correção:\n${JSON.stringify(previousResults ?? [])}`
+                text: `Analise esta imagem com escrita à mão e responda APENAS se houver uma conta finalizada com "=" ou uma conta armada com barra. Se for rabisco, desenho livre ou texto sem conta finalizada, retorne [] imediatamente. Para formato horizontal, posicione o resultado imediatamente à direita do último "=" na mesma linha. Para conta armada, posicione abaixo da barra.
+
+Contexto anterior para continuidade/correção:
+${JSON.stringify(previousResults ?? [])}`,
               },
               {
                 type: "image_url",
                 image_url: {
                   url: imageBase64.startsWith("data:") ? imageBase64 : `data:image/png;base64,${imageBase64}`,
-                }
-              }
-            ]
-          }
+                },
+              },
+            ],
+          },
         ],
         tools: [
           {
@@ -103,17 +139,21 @@ REGRAS:
                           items: { type: "string" },
                           description: "Short solving steps",
                         },
+                        confidence: {
+                          type: "number",
+                          description: "Confidence score from 0 to 1",
+                        },
                       },
-                      required: ["expression", "result", "x_percent", "y_percent", "stroke_height", "is_correction", "user_answer", "steps"],
+                      required: ["expression", "result", "x_percent", "y_percent", "stroke_height", "is_correction", "user_answer", "steps", "confidence"],
                       additionalProperties: false,
-                    }
-                  }
+                    },
+                  },
                 },
                 required: ["solutions"],
                 additionalProperties: false,
-              }
-            }
-          }
+              },
+            },
+          },
         ],
         tool_choice: { type: "function", function: { name: "return_solutions" } },
       }),
@@ -124,48 +164,26 @@ REGRAS:
       const text = await response.text();
       console.error("AI gateway error:", status, text);
 
-      if (status === 429) {
-        return new Response(JSON.stringify({ error: "Muitas requisições. Aguarde." }), {
-          status: 429, headers: { ...corsHeaders, "Content-Type": "application/json" },
-        });
-      }
-      return new Response(JSON.stringify({ error: "Erro ao resolver" }), {
-        status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
+      if (status === 429) return jsonResponse({ error: "Muitas requisições. Aguarde." }, 429);
+      return jsonResponse({ error: "Erro ao resolver" }, 500);
     }
 
     const data = await response.json();
-    console.log("AI response:", JSON.stringify(data.choices?.[0]?.message));
-    
     const toolCall = data.choices?.[0]?.message?.tool_calls?.[0];
     if (!toolCall) {
-      // Fallback: check if the model returned content instead of tool call
-      const content = data.choices?.[0]?.message?.content;
-      console.log("No tool call, content:", content);
-      return new Response(JSON.stringify({ solutions: [] }), {
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
+      if (timeoutId) clearTimeout(timeoutId);
+      return jsonResponse({ solutions: [] });
     }
 
     const result = JSON.parse(toolCall.function.arguments);
-    console.log("Solutions found:", JSON.stringify(result));
-    clearTimeout(timeoutId);
-    return new Response(JSON.stringify(result), {
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
-    });
-  } catch (e) {
-    clearTimeout(timeoutId);
-    console.error("Math solve error:", e);
-    
-    // Handle timeout specifically
-    if (e instanceof DOMException && e.name === 'AbortError') {
-      return new Response(JSON.stringify({ error: "IA demorou demais. Tente novamente." }), {
-        status: 504, headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
+    if (timeoutId) clearTimeout(timeoutId);
+    return jsonResponse(result);
+  } catch (error) {
+    if (timeoutId) clearTimeout(timeoutId);
+    console.error("Math solve error:", error);
+    if (error instanceof DOMException && error.name === "AbortError") {
+      return jsonResponse({ error: "IA demorou demais. Tente novamente." }, 504);
     }
-    
-    return new Response(JSON.stringify({ error: e instanceof Error ? e.message : "Unknown error" }), {
-      status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" },
-    });
+    return jsonResponse({ error: error instanceof Error ? error.message : "Unknown error" }, 500);
   }
 });

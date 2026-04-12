@@ -12,6 +12,11 @@ function formatDate(iso: string) {
   return d.toLocaleDateString("pt-BR", { weekday: "short", day: "2-digit", month: "2-digit" });
 }
 
+function capitalizeFirst(text: string) {
+  if (!text) return text;
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
 export function UpcomingRevisions({ revisions }: UpcomingRevisionsProps) {
   if (revisions.length === 0) return null;
 
@@ -50,16 +55,18 @@ export function UpcomingRevisions({ revisions }: UpcomingRevisionsProps) {
               {section.items.map(({ topic, revisionIndex, date }) => (
             <div
               key={`${topic.id}-${revisionIndex}`}
-              className="flex items-center gap-3 p-2.5 rounded-lg bg-muted/30 hover:bg-muted/50 transition-colors"
+              className="flex flex-wrap sm:flex-nowrap items-center gap-3 p-2.5 rounded-lg bg-muted/30 hover:bg-muted/50 transition-colors"
             >
-              <div className="w-10 h-10 rounded-lg bg-primary/10 flex flex-col items-center justify-center shrink-0">
-                <span className="text-[10px] text-center font-bold text-primary leading-tight px-1">{toHumanRelativeDay(date)}</span>
+              <div className="w-11 h-11 rounded-lg bg-primary/10 flex flex-col items-center justify-center shrink-0">
+                <span className="text-[10px] text-center font-bold text-primary leading-tight px-1">{capitalizeFirst(toHumanRelativeDay(date))}</span>
               </div>
               <div className="flex-1 min-w-0">
                 <p className="font-medium text-sm truncate">{topic.tema}</p>
                 <p className="text-xs text-muted-foreground">R{revisionIndex + 1} · {formatDate(date)}</p>
               </div>
-              <SubjectBadge subject={topic.materia} />
+              <div className="ml-auto sm:ml-0">
+                <SubjectBadge subject={topic.materia} />
+              </div>
             </div>
               ))}
             </div>
